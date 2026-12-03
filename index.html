@@ -191,6 +191,7 @@ table.pg tbody th{text-align:left;white-space:nowrap;background:var(--sunk)}
 table.pg td.on{background:var(--wine-soft);font-family:var(--mono);font-size:.8rem;line-height:1.35}
 table.pg td small,table.pg td.sum small{display:block;color:var(--muted);font-size:.7rem}
 table.pg td.sum{white-space:nowrap}
+.dayhead{flex-wrap:wrap}.dbud{display:block;width:100%;font-size:.74rem;color:var(--muted);line-height:1.3}.dayhead .dbud b{font:700 .8rem var(--mono);color:var(--fg)}.dbud.over,.dayhead .dbud.over b{color:var(--sun);font-weight:700}
 .bud{font-size:.85rem;margin-left:6px} .bud.ok{color:var(--wine)} .bud.over{color:var(--sun)}
 .pgrid summary{cursor:pointer}
 .allow summary{cursor:pointer}
@@ -569,6 +570,14 @@ const holidayHours=h=>h>=15?Math.min(h,40)/40*8:0;
 // 월 인건비 예산을 날짜 수로 나눠 한 주 예산을 만든다. 달이 걸친 주는 날마다 그 달 기준으로 더한다.
 const BUDGET_DEFAULT=3500000;
 const monthBudget=set=>set.budget??BUDGET_DEFAULT;
+// 하루 예산(사장 포함): 평일·주말(기본 금·토) 따로. 주휴는 주 단위라 하루 인건비에 넣지 않는다.
+const DAY_BUDGET_DEFAULT=100000, WEEKEND_BUDGET_DEFAULT=150000, WEEKEND_DAYS_DEFAULT=[5,6];
+const weekendDays=set=>set.weekendDays??WEEKEND_DAYS_DEFAULT;
+const dayBudgetOf=(d,set)=>weekendDays(set).includes(d.getDay())?(set.weekendBudget??WEEKEND_BUDGET_DEFAULT):(set.dayBudget??DAY_BUDGET_DEFAULT);
+function dayCost(day,d,set){let c=0;(day?day.shifts:[]).forEach(sh=>{const p=staffById(sh.who),x=effCalc(sh,set);if(!p||!x)return;const wg=wageOf(p,monthKey(d));c+=x.hours*wg+(set.night&&p.role!=="owner"?x.night*wg*0.5:0);});return Math.round(c);}
+function dayBudgetHTML(day,d,set){const b=dayBudgetOf(d,set),c=dayCost(day,d,set);if(!b)return "";const over=c>b;return `<span class="dbud ${over?"over":c?"ok":""}">${c?`<b>${won(c)}</b> / `:"예산 "}${won(b)}원${c?(over?` · ${won(c-b)} 초과`:` · ${won(b-c)} 남음`):""}</span>`;}
+const weekDayBudget=(start,set)=>{let b=0;for(let i=0;i<7;i++)b+=dayBudgetOf(addDays(start,i),set);return b;};
+const monthDayBudget=(mk,set)=>monthDays(mk).reduce((a,d)=>a+dayBudgetOf(d,set),0);
 function weekBudget(start,set){let b=0;for(let i=0;i<7;i++){const d=addDays(start,i);b+=monthBudget(set)/new Date(d.getFullYear(),d.getMonth()+1,0).getDate();}return Math.round(b);}
 // 사장 포함 인건비(주휴·야간가산은 직원만)를 지난 근무·짜 둔 스케줄·스케줄 없는 주(지난 스케줄로 추정)로 나눈다. 주휴는 그 주 토요일 날짜에 붙인다.
 function monthCost(mk,set){
@@ -597,7 +606,7 @@ function weekTotalsHTML(wk,set){
   // 예산 비교는 사장 포함 인건비(시급분+주휴+야간가산; 사장은 시급분만)로 한다. 달은 이 주의 토요일이 속한 달.
   let budget="";
   if(show&&rows){
-    const wb=weekBudget(start,set), sat=addDays(start,6), mk=ymd(sat).slice(0,7), mb=monthBudget(set);
+    const wb=(wk&&Number(wk.budget)&&(wk.budgetBase||"all")==="all")?Number(wk.budget):weekDayBudget(start,set), sat=addDays(start,6), mk=ymd(sat).slice(0,7), mb=monthBudget(set);
     const mc=monthCost(mk,set), sched=mc.past+mc.plan, m=sat.getMonth()+1;
     const line=(label,cost,limit)=>`<div class="budget-row ${cost>limit?"over":""}"><span>${label}</span><span class="num">${won(cost)} / ${won(limit)}원 · ${Math.round(cost/limit*100)}%${cost>limit?` · ${won(cost-limit)}원 초과`:` · ${won(limit-cost)}원 남음`}</span></div>`;
     budget=`<div class="budget">${line("이번 주 인건비(사장 포함) / 주 예산",staffCost,wb)}${line(`${m}월 인건비(사장 포함) (지난 근무 + 짠 스케줄) / 월 예산`,sched,mb)}
@@ -619,16 +628,16 @@ function personGridHTML(wk,start,set){
     const wg=wageOf(p,mk), owner=p.role==="owner", hol=!owner&&h>=15?Math.min(h,40)/40*8*wg:0, pay=Math.round(h*wg+hol); tot+=h; if(owner) ownerPay+=pay; else staffPay+=pay;
     return `<tr><th>${esc(p.name)}${owner?' <span class="chip owner">사장</span>':""}</th>${cells}<td class="sum"><b>${hrs(h)}h</b><small>${won(pay)}원${hol?" (주휴 포함)":""}</small></td></tr>`;}).join("");
   const hd=[0,1,2,3,4,5,6].map(i=>{const d=addDays(start,i),hol=holidayOf(d);return `<th class="${i===0||hol?"sun":""} ${i===6?"sat":""}">${d.getDate()} ${DOW[i]}</th>`;}).join("");
-  const budget=Number(wk&&wk.budget||0), base=(wk&&wk.budgetBase)||"all", used=base==="staff"?staffPay:staffPay+ownerPay, diff=budget-used;
+  const own=Number(wk&&wk.budget||0), budget=own||weekDayBudget(start,set), base=own?((wk&&wk.budgetBase)||"all"):"all", used=base==="staff"?staffPay:staffPay+ownerPay, diff=budget-used;
   const status=budget?(diff>=0?`<b class="bud ok">예산 ${won(budget)} · ${won(diff)}원 남음</b>`:`<b class="bud over">예산 ${won(budget)} · ${won(-diff)}원 초과</b>`):`<span class="muted">주 예산 없음</span>`;
   return `<details class="card pgrid" open style="margin-bottom:14px"><summary><h3 style="display:inline">사람별 근무표</h3> ${status}</summary>
     <div class="bar" style="margin:10px 0">
-      <label>이번 주 예산 <input id="wkBudget" class="num" inputmode="numeric" style="width:120px" value="${budget?won(budget):""}" placeholder="예: 750,000"> 원</label>
+      <label>이번 주 예산 <input id="wkBudget" class="num" inputmode="numeric" style="width:120px" value="${own?won(own):""}" placeholder="${won(weekDayBudget(start,set))}"> 원${own?"":' <small class="muted">(하루 예산 합)</small>'}</label>
       <select id="wkBase" aria-label="예산 기준"><option value="all" ${base==="all"?"selected":""}>사장 포함</option><option value="staff" ${base==="staff"?"selected":""}>직원만</option></select>
       <span class="muted" style="font-size:.85rem">직원 ${won(staffPay)}원 + 사장 ${won(ownerPay)}원 = <b>${won(staffPay+ownerPay)}원</b> · ${hrs(tot)}h${budget?` · 예산 대비 ${Math.round(used/budget*100)}%`:""}</span>
     </div>
     ${people.length?`<div class="scroll"><table class="pg"><thead><tr><th>이름</th>${hd}<th>주 합계</th></tr></thead><tbody>${rows}</tbody></table></div>`:`<p class="muted">아직 이 주에 근무가 없어요.</p>`}
-    <p class="muted" style="font-size:.75rem;margin:6px 0 0">금액 = 시간 × 그 달 시급 + 주휴(주 15시간 이상 직원). 예산은 주마다 따로 저장돼요. 수정은 아래 요일 칸에서 하면 바로 바뀌어요.</p></details>`;
+    <p class="muted" style="font-size:.75rem;margin:6px 0 0">금액 = 시간 × 그 달 시급 + 주휴(주 15시간 이상 직원). 이번 주 예산 칸을 비우면 하루 예산(평일·주말)을 더한 값으로 봐요. 적으면 그 주만 따로 저장돼요. 수정은 아래 요일 칸에서 하면 바로 바뀌어요.</p></details>`;
 }
 function renderSchedule(){
   if(state.scheduleNotice){renderScheduleNotice();return;}
@@ -670,7 +679,7 @@ function renderSchedule(){
     const isPast=ymd(d)<=today;
     const hol=holidayOf(d);
     html+=`<section class="day ${i===0?"sun":""} ${i===6?"sat":""} ${hol?"hol":""} ${ymd(d)===today?"today":""}">
-      <div class="dayhead"><b>${d.getDate()}</b><span class="dow">${DOW[i]}</span>${hol?`<span class="holname">${esc(hol)}</span>`:""}<span class="dh num">${dh?hrs(dh)+"h":""}</span></div><div class="day-shifts">`;
+      <div class="dayhead"><b>${d.getDate()}</b><span class="dow">${DOW[i]}</span>${hol?`<span class="holname">${esc(hol)}</span>`:""}<span class="dh num">${dh?hrs(dh)+"h":""}</span>${dayBudgetHTML(day,d,set)}</div><div class="day-shifts">`;
     day.shifts.forEach((sh,j)=>{
       const c=shiftCalc(sh.t,set);
       const pool=active.concat(staffById(sh.who)&&staffById(sh.who).archived?[staffById(sh.who)]:[]);
@@ -744,6 +753,7 @@ function renderSchedule(){
       if(el.tagName==="INPUT"){ const set=S(), ck=el.closest(".shift").querySelector(".clock"), c=shiftCalc(sh.t,set);
         ck.className="clock "+(c?"":"bad"); ck.innerHTML=shiftClockHTML(sh,i,w,set);
         const dh=el.closest(".day").querySelector(".dh"); if(dh) dh.textContent=dayHoursText(w.days[i],set);
+        const db=el.closest(".day").querySelector(".dbud"); if(db) db.outerHTML=dayBudgetHTML(w.days[i],addDays(parseYmd(state.weekKey),i),set);
         const wt=main.querySelector("#weekTotals"); if(wt) wt.innerHTML=weekTotalsHTML(w,set); } };
     el.addEventListener(el.tagName==="SELECT"?"change":"input",upd);
     if(el.tagName==="SELECT") el.addEventListener("change",render);
@@ -1310,8 +1320,12 @@ function renderSettings(){
         <label class="field"><span>상호</span><input id="shop" type="text" value="${esc(set.shop)}"></label>
         <label class="field"><span>최저시급 (원)</span><input id="minWage" type="text" inputmode="numeric" class="num" value="${won(set.minWage)}"></label>
         <label class="field"><span>월 인건비 예산 (원, 사장 포함)</span><input id="budget" type="text" inputmode="numeric" class="num" value="${won(monthBudget(set))}"></label>
+        <label class="field"><span>평일 하루 예산 (원, 사장 포함)</span><input id="dayBudget" type="text" inputmode="numeric" class="num" value="${won(set.dayBudget??DAY_BUDGET_DEFAULT)}"></label>
+        <label class="field"><span>주말 하루 예산 (원, 사장 포함)</span><input id="weekendBudget" type="text" inputmode="numeric" class="num" value="${won(set.weekendBudget??WEEKEND_BUDGET_DEFAULT)}"></label>
+        <label class="field"><span>주말로 볼 요일</span><select id="weekendDays">${[["5,6","금·토"],["6,0","토·일"],["5,6,0","금·토·일"]].map(([v,l])=>`<option value="${v}" ${weekendDays(set).join(",")===v?"selected":""}>${l}</option>`).join("")}</select></label>
         <label class="field"><span>급여일 (다음 달)</span><input id="payDay" type="number" min="1" max="28" class="num" value="${set.payDay}"></label>
       </div>
+      <p class="muted" style="font-size:.78rem;margin:8px 0 0">하루 예산을 이번 달 날짜대로 더하면 ${won(monthDayBudget(monthKey(new Date()),set))}원, 다음 달은 ${won(monthDayBudget(monthKey(new Date(new Date().getFullYear(),new Date().getMonth()+1,1)),set))}원이에요(월 예산 ${won(monthBudget(set))}원). 스케줄 탭 요일 칸마다 그날 인건비와 예산이 보여요. 주휴수당은 주 단위라 하루 금액에 넣지 않아요.</p>
       <h3 style="margin:14px 0 6px">4대보험 근로자 부담률 (%)</h3>
       <div class="grid3">
         <label class="field"><span>국민연금</span><input id="r-pension" type="number" step="0.001" class="num" value="${set.rates.pension}"></label>
@@ -1347,6 +1361,9 @@ function renderSettings(){
   ["night","holiday","breakDeduct"].forEach(k=>main.querySelector("#"+k).onchange=e=>{set[k]=e.target.checked;saveSettings();});
   main.querySelector("#shop").onchange=e=>{set.shop=e.target.value.trim()||"하라고지페";saveSettings();};
   main.querySelector("#minWage").onchange=e=>{set.minWage=num(e.target.value);saveSettings();render();};
+  main.querySelector("#dayBudget").onchange=e=>{set.dayBudget=num(e.target.value);saveSettings();render();};
+  main.querySelector("#weekendBudget").onchange=e=>{set.weekendBudget=num(e.target.value);saveSettings();render();};
+  main.querySelector("#weekendDays").onchange=e=>{set.weekendDays=e.target.value.split(",").map(Number);saveSettings();render();};
   main.querySelector("#budget").onchange=e=>{set.budget=num(e.target.value)||BUDGET_DEFAULT;saveSettings();render();};
   main.querySelector("#holAdd").onclick=()=>{const k=main.querySelector("#holDate").value, v=main.querySelector("#holName").value.trim()||"휴일"; if(!/^\d{4}-\d{2}-\d{2}$/.test(k)){toast("날짜를 골라 주세요");return;} set.holidays={...(set.holidays||{}),[k]:v.slice(0,20)}; saveSettings(); render(); toast(k+" "+v+" 추가했어요");};
   main.querySelectorAll("[data-delhol]").forEach(b=>b.onclick=()=>{const h={...(set.holidays||{})}; delete h[b.dataset.delhol]; set.holidays=h; saveSettings(); render();});
