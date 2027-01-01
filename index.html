@@ -1562,7 +1562,7 @@ function closingHTML(K,mk,edit){
    <thead><tr><th colspan="3">수입</th><th colspan="4">지출</th></tr><tr><th>항목</th><th>금액</th><th>비고</th><th colspan="2">항목</th><th>금액</th><th>비고</th></tr></thead>
    <tbody>${body}</tbody>
    <tfoot><tr class="tot"><td class="c">합계</td><td class="r">${W(K.sales)}</td><td></td><td class="c" colspan="2">합계${small("부가세 적립 포함")}</td><td class="r">${W(K.expense)}</td><td></td></tr>
-   <tr class="net"><td class="c big">${calc?"잔액":"순수익"}</td><td colspan="6" class="c big num-big">${K.net<0?"−":""}₩${won(Math.abs(K.net))}</td></tr></tfoot>
+   <tr class="net"><td class="c big">${calc?"수익금":"순수익"}</td><td colspan="6" class="c big num-big">${K.net<0?"−":""}₩${won(Math.abs(K.net))}</td></tr></tfoot>
   </table>
   <div class="cl-bottom">
    <div class="cl-sum"><table class="cl"><thead><tr><th colspan="2">지출 요약</th></tr></thead><tbody>${sum.map(([k,v,np])=>`<tr><td class="c">${k}</td><td class="r">${W(v)}</td><td class="pct">${np?"":clPct(v,K.sales)}</td></tr>`).join("")}</tbody></table></div>
@@ -1632,7 +1632,7 @@ function renderClosing(){
   main.querySelectorAll("[data-pt]").forEach(el=>{onEnter(el);el.addEventListener("change",()=>saveCfg(c=>{const p=c.partners[+el.dataset.pt];p[el.dataset.f]=el.dataset.f==="pct"?Number(el.value)||0:el.value.trim();}));});
   main.querySelector("#clCopy").onclick=()=>{
     const L=[`[${set.shop} 월간 보고서 ${m}월분]`,`매출 ${won(K.sales)}원`,"",`재료비 ${won(K.material)}원`,`${calc?"급여 (세전)":"인건비"} ${won(K.laborSum)}원 (${K.labor.map(l=>l.p.name+" "+won(l.amt)).join(", ")})`,`카드사 수수료 ${won(K.fee)}원${calc?` (${calc.feeRate}%)`:""}`,`주대 ${won(K.liquorSum)}원`];
-    [...K.c.fixed,...K.c.other].filter(x=>x.amt).forEach(x=>L.push(`${x.name} ${won(x.amt)}원${calc&&K.c.other.includes(x)&&x.note?` (${x.note})`:""}`)); L.push(calc?`원천징수 (${won(K.tax)}원, 급여에 포함)`:`원천징수 ${won(K.tax)}원`,`지출 합계 ${won(K.expense)}원${calc?" (부가세 적립 포함)":""}`,...(calc?[`재료비+코스트코 ${won(K.foodCost)}원`]:[]),"",`${calc?"잔액":"순수익"} ${won(K.net)}원`);
+    [...K.c.fixed,...K.c.other].filter(x=>x.amt).forEach(x=>L.push(`${x.name} ${won(x.amt)}원${calc&&K.c.other.includes(x)&&x.note?` (${x.note})`:""}`)); L.push(calc?`원천징수 (${won(K.tax)}원, 급여에 포함)`:`원천징수 ${won(K.tax)}원`,`지출 합계 ${won(K.expense)}원${calc?" (부가세 적립 포함)":""}`,...(calc?[`재료비+코스트코 ${won(K.foodCost)}원`]:[]),"",`${calc?"수익금":"순수익"} ${won(K.net)}원`);
     K.partners.forEach(p=>L.push(`${p.name} 분배금 ${won(p.share)}원 → 분배금+낸 비용 ${won(p.total)}원`)); if(K.reservePct&&!calc) L.push(`적립금 ${won(K.reserve)}원`); if(calc&&K.c.memo) L.push("","[주석]",K.c.memo);
     const txt=L.join("\n"); navigator.clipboard.writeText(txt).then(()=>toast("복사했어요"),()=>toast("복사가 막혔어요"));};
   main.querySelector("#clImg").onclick=async e=>{const btn=e.currentTarget,t=btn.textContent;btn.disabled=true;btn.textContent="만드는 중…";
