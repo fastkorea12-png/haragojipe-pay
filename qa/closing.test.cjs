@@ -59,6 +59,23 @@ assert.ok(current.closingHTML(current.clCompute('2026-10'),'2026-10',false).incl
 const unpaid=clean(K);unpaid.partners.forEach(p=>{p.what=[];});for(const edit of [true,false])assert.ok(!current.closingHTML(unpaid,'2026-12',edit).includes('cl-notes'));
 console.log('PASS (b) calc 있는 달: 세전 인건비, 1.5% 수수료, 원천징수 합계 제외, 코스트코 합산, 비고와 이름, 분배 비율 유지, 적립금 줄 없음');
 
+// (b2) 일부만 낸 금액: 낸 비용과 내역에만 쓰고 지출·잔액·분배금은 그대로
+const withPaid=(m,f,o)=>{const d=clean(dec);const set=(x,v)=>{if(v!==undefined)x.paid=v;};set(d.material,m);set(d.fixed[1],f);set(d.other[1],o);current.state.settings.closing['2026-12']=d;return current.clCompute('2026-12');};
+for(const [m,f,o,a,b] of [[undefined,undefined,undefined,170000,320000],[120000,30000,5000,100000,125000],[999999999,undefined,undefined,170000,320000],[0,0,0,70000,0]]){
+  const P=withPaid(m,f,o);assert.deepEqual(clean(P.partners.map(p=>p.paid)),[a,b]);P.partners.forEach((p,i)=>{assert.equal(p.total,p.share+p.paid);assert.equal(p.share,K.partners[i].share);});
+  for(const k of ['expense','net','fixedSum','otherSum','material','foodCost','reserve'])assert.equal(P[k],K[k],k);}
+assert.deepEqual(clean(current.clCompute('2026-12').partners.map(p=>p.what)),[['차량'],[]]);
+{const P=withPaid(123456,0,undefined),inp=current.closingHTML(P,'2026-12',true),out=current.closingHTML(P,'2026-12',false);
+  assert.ok(inp.includes('data-clpaid="material.paid" inputmode="numeric" value="₩123,456"'));assert.ok(inp.includes('data-clpaid="fixed.1.paid" inputmode="numeric" value="₩0"'));assert.ok(inp.includes('data-clpaid="other.1.paid" inputmode="numeric" value=""'));
+  assert.equal(inp.split('data-clpaid').length-1,4);assert.ok(!inp.includes('data-clpaid="fixed.0'));assert.ok(!out.includes('낸 금액'));assert.ok(!out.includes('₩123,456'));}
+// calc가 없는 달은 paid가 남아 있어도 수정 전과 같고, 다음 달로 넘어가지 않는다
+for(const a of [current,original]){const d=month();d.material.paid=1;d.fixed[1].paid=0;a.state.settings.closing['2026-10']=d;}
+assert.equal(JSON.stringify(current.clCompute('2026-10').partners),JSON.stringify(original.clCompute('2026-10').partners));
+for(const edit of [true,false])assert.equal(current.closingHTML(current.clCompute('2026-10'),'2026-10',edit),original.closingHTML(original.clCompute('2026-10'),'2026-10',edit));
+withPaid(120000,30000,5000);{const j=current.clMonth('2027-01');for(const x of [j.material,...j.fixed,...j.other])assert.ok(!('paid' in x));}
+current.state.settings.closing['2026-12']=dec;
+console.log('PASS (b2) 낸 금액: 일부·전액·초과·0, 지출과 분배금 유지, 저장본에 표시 없음, 다음 달로 옮기지 않음');
+
 // (c) 저장 왕복, 다음 달로 옮기지 않음
 current.clSave('2026-12',structuredClone(current.clMonth('2026-12')));
 current.state.settings=clean(current.state.settings);
