@@ -5,7 +5,7 @@ const BASE='3b4421e';
 function app(html){
   const source=html.split('<script>')[1].split('/* ---------- 시작 ---------- */')[0];
   const context=vm.createContext({document:{querySelectorAll:()=>[],getElementById:()=>({addEventListener(){}})},localStorage:{getItem:()=>null},console,setTimeout:()=>0,clearTimeout(){},structuredClone});
-  vm.runInContext(source+'globalThis.qa={state,computeMonth,clCompute,clMonth,clSave,closingHTML,...(typeof clUndo==="undefined"?{}:{clUndo,clEdit,clUndoLast,clClearUndo})};})();',context);
+  vm.runInContext(source+'globalThis.qa={state,computeMonth,clCompute,clMonth,clSave,closingHTML,...(typeof clUndo==="undefined"?{}:{clUndo,clEdit,clUndoLast,clClearUndo}),...(typeof recEdit==="undefined"?{}:{recUndo,recEdit,recUndoLast,recDropChanged})};})();',context);
   return context.qa;
 }
 const current=app(fs.readFileSync('index.html','utf8')),original=app(cp.execFileSync('git',['show',BASE+':index.html'],{encoding:'utf8'}));
@@ -108,3 +108,33 @@ assert.equal(a.clUndoLast(),null);assert.equal(a.clMonth('2026-11').fresh,true);
 a.clEdit('sales','2026-10',5,'매출 수정');a.state.settings.sales={...a.state.settings.sales,'2026-10':6};assert.equal(a.clUndoLast().ok,false);assert.equal(a.state.settings.sales['2026-10'],6);
 a.clEdit('sales','2026-10',8,'매출 수정');a.clClearUndo();assert.equal(a.clUndoLast(),null);assert.equal(a.state.settings.sales['2026-10'],8);}
 console.log('PASS (d) 되돌리기: 여러 단계, 바꾼 자리만, 저장 전이던 달 복귀, 다른 탭의 변경 보호, 비우기');
+
+// (e) 주석: calc가 있는 달에만, 내용이 있을 때만, HTML로 해석하지 않음
+{const a=current;a.state.settings=settings();a.clClearUndo();const d=clean(dec);a.state.settings.closing['2026-12']=d;
+const html=(mk,e)=>a.closingHTML(a.clCompute(mk),mk,e);const none=html('2026-12',false),sums=k=>JSON.stringify(['expense','net','tax','fee','partners'].map(x=>k[x]));const base=sums(a.clCompute('2026-12'));
+assert.ok(!none.includes('주석'));assert.ok(html('2026-12',true).includes('data-clmemo'));
+const memo='첫 줄 <b>굵게</b>\n\n셋째 줄 & "따옴표"';const c=structuredClone(a.clMonth('2026-12'));c.memo=memo;a.clSave('2026-12',c,'주석 수정');
+const out=html('2026-12',false),block='  <div class="cl-note"><b>주석</b><div>첫 줄 &lt;b&gt;굵게&lt;/b&gt;<br><br>셋째 줄 &amp; &quot;따옴표&quot;</div></div>\n';
+assert.ok(out.includes(block));assert.equal(out.replace(block,''),none);assert.equal(sums(a.clCompute('2026-12')),base);
+assert.ok(!('memo' in a.clMonth('2027-01')));assert.ok(a.clUndoLast().ok);assert.ok(!('memo' in a.clMonth('2026-12')));
+for(const x of [current,original]){x.state.settings=settings();x.state.settings.closing['2026-10'].memo=memo;}
+for(const e of [true,false])assert.equal(html('2026-10',e),original.closingHTML(original.clCompute('2026-10'),'2026-10',e));}
+console.log('PASS (e) 주석: 표시 조건, 줄바꿈, HTML 막기, 계산과 다음 달에 영향 없음, 되돌리기, calc 없는 달 그대로');
+// (f) 스케줄·근무 기록 되돌리기
+{const a=current,W=()=>clean(a.state.weeks);a.state.settings=settings();a.clClearUndo();a.state.weeks={};
+for(const [k,d] of [['2026-12-06',0],['2026-12-13',1]]){a.state.weeks[k]={start:k,days:Array.from({length:7},()=>({shifts:[{who:'m',t:'6.5-10'},{who:'h',t:'8-10',chk:'done'}],note:'가상'})),memo:'공지'};}
+const k='2026-12-06',steps=[W()],ed=(key,f,tag)=>{a.recEdit(key,'수정',f,tag);if(!tag)steps.push(W());},set=JSON.stringify(a.state.settings);
+ed(k,w=>w.days[1].shifts.splice(0,1));ed(k,w=>{w.days[2].shifts[0].chk='changed';w.days[2].shifts[0].at='7-10';});ed('2026-12-13',w=>{w.days[0].note='';w.memo='새 공지';});
+ed(k,w=>w.days[3].shifts.push({who:'o',t:'6-9'}));ed(k,w=>{w.budget=5;});
+const tag={};for(const t of ['7','7-','7-9'])a.recEdit(k,'시간 수정',w=>{w.days[4].shifts[0].t=t;},tag);steps.push(W());
+ed(k,w=>{for(const x of Object.keys(w))delete w[x];Object.assign(w,{start:k,days:Array.from({length:7},()=>({shifts:[],note:''}))});});
+assert.equal(a.recUndo.length,steps.length-1);a.recEdit(k,'같은 값',w=>{w.start=k;});assert.equal(a.recUndo.length,steps.length-1);assert.equal(a.clUndo.length,0);
+for(let i=steps.length-2;i>=0;i--){assert.equal(a.recUndoLast().ok,true);assert.deepEqual(W(),steps[i],'단계 '+i);}
+assert.equal(a.recUndoLast(),null);assert.equal(JSON.stringify(a.state.settings),set);
+// 같은 주의 다른 날이 바뀌어도 그날만 되살리고, 그날이 바뀌었으면 건드리지 않는다
+a.recEdit(k,'삭제',w=>w.days[1].shifts.splice(0,1));a.state.weeks[k].days[5].note='그 뒤 변경';assert.ok(a.recUndoLast().ok);assert.equal(a.state.weeks[k].days[5].note,'그 뒤 변경');assert.equal(a.state.weeks[k].days[1].shifts.length,2);
+a.recEdit(k,'삭제',w=>w.days[1].shifts.splice(0,1));a.state.weeks[k].days[1].shifts[0].t='9-11';const now=W();assert.equal(a.recUndoLast().ok,false);assert.deepEqual(W(),now);
+// 다른 기기에서 바뀐 주의 기록만 버린다
+a.recEdit(k,'가',w=>{w.memo='1';});a.recEdit('2026-12-13','나',w=>{w.memo='2';});const before=a.state.weeks;a.state.weeks=structuredClone(before);a.recDropChanged(before);assert.equal(a.recUndo.length,2);
+const b2=a.state.weeks;a.state.weeks=structuredClone(b2);a.state.weeks[k].memo='원격';a.recDropChanged(b2);assert.deepEqual(a.recUndo.map(u=>u.key).join(),'2026-12-13');a.recUndo.length=0;}
+console.log('PASS (f) 스케줄·근무 기록 되돌리기: 고친 칸만, 이어 쓴 글은 한 단계, 그 뒤 변경 보호, 바뀐 주만 비우기, 결산 기록과 분리');
