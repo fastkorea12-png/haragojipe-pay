@@ -53,7 +53,11 @@ for(const t of ['순수익','3.3% 원천','로 계산','<input','<select','<butt
 assert.ok(img.includes('>재료비</td><td class="r">₩300,000'));assert.ok(img.includes('>코스트코</td><td class="r">₩100,000'));
 assert.ok(input.includes('data-cln="other.0.note" value="적립 10%"'));assert.ok(input.includes('data-clp="other.0.payer"'));assert.ok(input.includes('data-cldel="other.0"'));assert.ok(!input.includes('data-cll='));
 assert.equal(noSet('2026-10'),oct);assert.equal(JSON.stringify(current.state.settings.closingCfg),cfg);
-console.log('PASS (b) calc 있는 달: 세전 인건비, 1.5% 수수료, 원천징수 합계 제외, 코스트코 합산, 비고와 이름, 분배 비율 유지');
+// 적립금 줄만 빠지고 부가세 비고와 분배금은 남는다. 낸 사람이 없으면 아래 글 묶음도 통째로 없다
+for(const h of [img,input]){assert.ok(!h.includes('적립금'));assert.ok(h.includes('* 기타비용 *'));assert.ok(h.includes('적립 10%'));for(const p of K.partners)assert.ok(h.includes(won(p.share)));}
+assert.ok(current.closingHTML(current.clCompute('2026-10'),'2026-10',false).includes('<div>적립금(10%) : ₩'));
+const unpaid=clean(K);unpaid.partners.forEach(p=>{p.what=[];});for(const edit of [true,false])assert.ok(!current.closingHTML(unpaid,'2026-12',edit).includes('cl-notes'));
+console.log('PASS (b) calc 있는 달: 세전 인건비, 1.5% 수수료, 원천징수 합계 제외, 코스트코 합산, 비고와 이름, 분배 비율 유지, 적립금 줄 없음');
 
 // (c) 저장 왕복, 다음 달로 옮기지 않음
 current.clSave('2026-12',structuredClone(current.clMonth('2026-12')));
