@@ -5,7 +5,7 @@ const BASE='3b4421e';
 function app(html){
   const source=html.split('<script>')[1].split('/* ---------- 시작 ---------- */')[0];
   const context=vm.createContext({document:{querySelectorAll:()=>[],getElementById:()=>({addEventListener(){}})},localStorage:{getItem:()=>null},console,setTimeout:()=>0,clearTimeout(){},structuredClone});
-  vm.runInContext(source+'globalThis.qa={state,computeMonth,clCompute,clMonth,clSave,closingHTML};})();',context);
+  vm.runInContext(source+'globalThis.qa={state,computeMonth,clCompute,clMonth,clSave,closingHTML,...(typeof clUndo==="undefined"?{}:{clUndo,clEdit,clUndoLast,clClearUndo})};})();',context);
   return context.qa;
 }
 const current=app(fs.readFileSync('index.html','utf8')),original=app(cp.execFileSync('git',['show',BASE+':index.html'],{encoding:'utf8'}));
@@ -86,3 +86,25 @@ assert.ok(!('calc' in current.clCompute('2027-01')));
 delete current.state.settings.closing['2026-12'].calc;
 for(const edit of [true,false])assert.equal(current.closingHTML(current.clCompute('2026-12'),'2026-12',edit),original.closingHTML(original.clCompute('2026-12'),'2026-12',edit));
 console.log('PASS (c) 저장 후 유지, 다음 달로 옮기지 않음, calc를 지우면 기존 계산으로 복귀');
+
+// (d) 되돌리기: 최근 수정부터 한 단계씩, 바꾼 자리만 되살린다
+{const a=current,S=()=>clean(a.state.settings);a.state.settings=settings();a.clClearUndo();
+const steps=[S()],weeks=JSON.stringify(a.state.weeks);
+const edit=(mk,f,text)=>{const c=structuredClone(a.clMonth(mk));f(c);a.clSave(mk,c,text);steps.push(S());};
+edit('2026-10',c=>{c.material.amt=1;},'금액 수정');
+edit('2026-10',c=>{c.fixed.splice(1,1);},'코스트코 항목 삭제');
+edit('2026-12',c=>{c.calc={feeRate:1.5};c.other[0].note='가상 메모';c.fixed[1].paid=0;});
+edit('2026-12',c=>{c.fixed[1].payer='';delete c.fixed[1].paid;});
+edit('2026-11',c=>{c.other.push({name:'',amt:0,payer:''});}); // 저장 전이던 달
+a.clEdit('sales','2026-10',5,'매출 수정');steps.push(S());
+a.clEdit('sales','2026-09',7,'매출 수정');steps.push(S()); // 매출이 없던 달
+a.clEdit('closingCfg',null,{feeRate:3,taxRate:3.3,partners:[]},'분배 설정 변경');steps.push(S());
+a.clSave('2026-10',structuredClone(a.clMonth('2026-10')));assert.equal(a.clUndo.length,steps.length-1,'바뀐 것이 없으면 기록하지 않음');
+// 사이에 바뀐 직원 설정은 그대로 남는다
+a.state.settings.minWage=99;
+for(let i=steps.length-2;i>=0;i--){assert.equal(a.clUndoLast().ok,true);assert.deepEqual(S(),{...steps[i],minWage:99});}
+assert.equal(a.clUndoLast(),null);assert.equal(a.clMonth('2026-11').fresh,true);assert.ok(!('2026-09' in a.state.settings.sales));assert.equal(JSON.stringify(a.state.weeks),weeks);
+// 그 뒤 다른 탭에서 바뀐 매출은 덮어쓰지 않는다
+a.clEdit('sales','2026-10',5,'매출 수정');a.state.settings.sales={...a.state.settings.sales,'2026-10':6};assert.equal(a.clUndoLast().ok,false);assert.equal(a.state.settings.sales['2026-10'],6);
+a.clEdit('sales','2026-10',8,'매출 수정');a.clClearUndo();assert.equal(a.clUndoLast(),null);assert.equal(a.state.settings.sales['2026-10'],8);}
+console.log('PASS (d) 되돌리기: 여러 단계, 바꾼 자리만, 저장 전이던 달 복귀, 다른 탭의 변경 보호, 비우기');
