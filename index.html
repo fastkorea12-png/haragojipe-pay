@@ -334,7 +334,11 @@ th,td{border:1px solid var(--line)}
 .rr-name{overflow-wrap:anywhere}
 .rr-time small{color:var(--muted)}
 .rr.absent .rr-time .num{text-decoration:line-through}
-.rr-list.wide .rec-tag{display:none}
+.rr-open{flex:1 1 0;min-width:0;min-height:44px;border:0;background:transparent;text-align:left;padding:0;cursor:pointer}
+.rr-open:hover{color:var(--wine)}.rr-open .rr-name{margin:0 4px}
+.rr-list.wide .rr{padding:4px 0;flex-wrap:nowrap}.rr-list.wide .rr-btn{flex:none;padding:7px 12px}
+.rr.focus{box-shadow:-4px 0 0 var(--wine)}
+.rr-form select{min-height:44px;font-size:1rem}
 .rr-act{display:flex;gap:6px}
 .rr-btn{font-weight:600}
 .rr-btn[aria-pressed="true"]{color:var(--surface);background:var(--fg);border-color:var(--fg)}
@@ -377,7 +381,9 @@ button.cal-cell:focus-visible{outline-offset:-2px}
 .cal-mini{display:none}
 .cal-total{margin-top:auto;text-align:right;font-family:var(--mono);font-size:.72rem;color:var(--muted)}
 .cal-open{grid-column:1/-1;padding:10px 12px;background:var(--surface);box-shadow:inset 0 0 0 2px var(--wine)}
-.cal-open-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.cal-dim{display:none}
+.cal-open-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}.cal-open-head b{margin-right:auto}.cal-open-head b:focus{outline:0}
+.cal-open #recordAddOpen,.cal-open #recordAddForm{margin-top:10px}
 .cal-open .rr-date{display:none}
 .cal-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:.75rem;color:var(--muted);margin-top:8px}
 .cal-legend span::before{content:"";display:inline-block;width:3px;height:.9em;margin-right:4px;vertical-align:-1px;background:currentColor}
@@ -389,7 +395,7 @@ details.records>summary .muted{font-weight:400;font-size:.85rem;margin-left:4px}
   .rec>.bar{display:grid;grid-template-columns:auto 1fr auto}
   .rec>.bar label{grid-column:1/3;display:flex;align-items:center;gap:8px;white-space:nowrap}.rec>.bar select{flex:1}
   .rec>.bar #recordCopy{grid-column:1/-1}.rec>.bar label{grid-column:1/-1}
-  .rr-info{flex:1 1 0}.rr-list.wide .rr-time{flex-basis:100%}
+  .rr-info{flex:1 1 0}
   .rr-act{flex:1 0 100%}.rr-btn{flex:1 1 0;padding:7px 4px}
   .rr-form{display:grid;grid-template-columns:1fr 1fr}
   .rr-form label{flex-direction:column;align-items:stretch;gap:2px;min-width:0}.rr-form input{width:100%}
@@ -399,6 +405,10 @@ details.records>summary .muted{font-weight:400;font-size:.85rem;margin-left:4px}
   .cal-cell{min-height:64px;padding:4px 2px;align-items:center;text-align:center}
   .cal-date{flex-direction:column;align-items:center;gap:0}.cal-date .holname{font-size:.58rem;line-height:1.2;word-break:keep-all}
   .cal-body{display:none}
+  .cal-dim{display:block;position:fixed;inset:0;z-index:7;background:rgba(0,0,0,.45);touch-action:none}
+  .cal-open{position:fixed;z-index:8;left:0;right:0;bottom:0;max-height:82vh;max-height:82dvh;overflow-y:auto;overscroll-behavior:contain;border:0;border-top:3px solid var(--wine);box-shadow:none;padding:0 16px calc(84px + env(safe-area-inset-bottom,0px))}
+  .cal-open-head{position:sticky;top:0;z-index:1;background:var(--surface);padding:10px 0;margin:0}
+  .rr-form label.wide{grid-column:1/-1}
   .cal-mini{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:.68rem;color:var(--muted)}
   .cal-mini .rec-tag{font-size:.62rem;padding:0 2px;letter-spacing:-.03em}
   /* 요약표는 사람마다 한 묶음으로 */
@@ -573,7 +583,7 @@ function render(){
   const ae=document.activeElement;
   if(ae && main.contains(ae) && /INPUT|TEXTAREA/.test(ae.tagName) && ae.type!=="checkbox"){ renderQueued=true; return; }
   renderQueued=false;
-  if(state.tab!=="records"||!state.settings){recUndo.length=0;state.recordTime=null;}
+  if(state.tab!=="records"||!state.settings){recUndo.length=0;state.recordTime=state.recordAdd=state.recordDay=null;}
   noteObservers.forEach(o=>o.disconnect());noteObservers=[];
   document.querySelectorAll("nav.tabs button").forEach(b=>b.setAttribute("aria-selected", String(b.dataset.tab===state.tab)));
   if(!state.loaded.settings || !state.loaded.weeks){ main.innerHTML='<div class="empty">불러오는 중…</div>'; return; }
@@ -912,12 +922,24 @@ function recordRowHTML(r,ctx){
   const timing=state.recordTime?.id===id, editing=timing||r.status==='unchecked'||state.recordEdit===id;
   const time=!r.planned?'예정 시간을 읽을 수 없어요':r.status==='changed'?`${recordClock(r.actual)} <small>예정 ${recordClock(r.planned)}</small>`:recordClock(r.planned);
   const btn=(k,v)=>`<button type="button" class="btn rr-btn ${k}" data-mark="${k}" data-n="${n}" aria-pressed="${timing?k==='changed':r.sh.chk===k}" aria-label="${label} ${v}">${v}</button>`;
-  return `<li class="rr ${r.status}${mustCheck(r)?'':' minor'}">
+  return `<li class="rr ${r.status}${mustCheck(r)?'':' minor'}${ctx==='day'&&state.recordFocus===recordId(r)?' focus':''}">
     <div class="rr-info"><span class="rr-date">${recordDate(r)}</span><b class="rr-name">${esc(recordName(r))}</b><span class="rr-time"><span class="num">${time}</span> <small>${hrs(r.actual?.hours||0)}시간</small></span></div>
     <span class="rec-tag ${r.status}">${recordStatus(r)}</span>
     ${editing?`<div class="rr-act">${Object.entries(CHK).map(([k,v])=>btn(k,v)).join('')}${r.sh.chk?btn('','확인 취소'):''}</div>`:`<button type="button" class="btn rr-edit" data-edit="${n}" aria-label="${label} 고치기">고치기</button>`}
-    ${timing?`<form class="rr-form" data-n="${n}"><label>출근<input type="time" name="from" required></label><label>퇴근<input type="time" name="to" required></label><p class="rr-preview" role="status"></p><button class="btn primary">저장</button><button type="button" class="btn" data-cancel>취소</button></form>`:''}
+    ${timing?recordTimeForm(`data-n="${n}"`,'','저장'):''}
   </li>`;
+}
+function recordTimeForm(attr,extra,ok){
+  return `<form class="rr-form" ${attr}>${extra}<label>출근<input type="time" name="from" required></label><label>퇴근<input type="time" name="to" required></label><p class="rr-preview" role="status"></p><button class="btn primary">${ok}</button><button type="button" class="btn" data-cancel>취소</button></form>`;
+}
+function dayRecords(date){const d=parseYmd(date), key=weekStartKey(d);return (state.weeks[key]?.days[d.getDay()]?.shifts||[]).map((sh,j)=>recordOf(key,d.getDay(),j,sh,d));}
+// 누른 날의 기록 창: 사람 고르기와 상관없이 그날 나온 사람을 모두 보여 준다. 휴대폰에서는 화면 아래 창으로 뜬다
+function recordDayHTML(date){
+  const d=parseYmd(date), rr=dayRecords(date), un=rr.filter(r=>r.status==='unchecked').length, title=`${d.getMonth()+1}월 ${d.getDate()}일 (${DOW[d.getDay()]})`;
+  const free=S().staff.filter(p=>!p.archived&&!rr.some(r=>r.who===p.id)), add=state.recordAdd;
+  return `<div class="cal-dim" data-close></div><div class="cal-open" role="group" aria-label="${title} 근무 기록"><div class="cal-open-head"><b tabindex="-1" id="recordDayTitle">${title}</b>${un?`<button type="button" class="btn primary" id="recordAllDone">모두 근무함 (${un})</button>`:''}<button type="button" class="btn" data-close>닫기</button></div>
+    ${rr.length?`<ul class="rr-list">${rr.map(r=>recordRowHTML(r,'day')).join('')}</ul>`:'<p class="muted">이날은 근무가 없어요.</p>'}
+    ${add?recordTimeForm('id="recordAddForm"',`<label class="wide">나온 사람<select name="who">${free.map(p=>`<option value="${esc(p.id)}" ${p.id===add.who?'selected':''}>${esc(p.name)}${p.role==='owner'?' · 사장':''}</option>`).join('')}</select></label>`,'추가'):free.length?'<button type="button" class="btn" id="recordAddOpen">+ 근무 추가</button>':''}</div>`;
 }
 function recordCalendarHTML(records){
   const days=monthDays(state.month), today=ymd(new Date());
@@ -927,29 +949,33 @@ function recordCalendarHTML(records){
   days.forEach(d=>{
     const date=ymd(d), rr=records.filter(r=>r.date===date), hol=holidayOf(d), total=rr.reduce((n,r)=>n+(r.actual?.hours||0),0);
     const cls=(d.getDay()===0||hol?' sun':d.getDay()===6?' sat':'')+(date===today?' today':'');
-    const un=rr.filter(r=>r.status==='unchecked'), must=un.filter(mustCheck).length, absent=rr.filter(r=>r.status==='absent').length, isOpen=rr.length&&state.recordDay===date;
+    const un=rr.filter(r=>r.status==='unchecked'), must=un.filter(mustCheck).length, absent=rr.filter(r=>r.status==='absent').length, isOpen=state.recordDay===date;
     const head=`<span class="cal-date"><b>${d.getDate()}</b>${hol?`<span class="holname">${esc(hol)}</span>`:''}</span>`;
-    if(!rr.length) cells.push(`<div class="cal-cell${cls}">${head}</div>`);
-    else cells.push(`<button type="button" class="cal-cell${cls}" data-day="${date}" aria-expanded="${!!isOpen}" aria-label="${d.getMonth()+1}월 ${d.getDate()}일 ${DOW[d.getDay()]}요일 근무 ${rr.length}건${un.length?`, 미확인 ${un.length}건`:''}">${head}
-      <span class="cal-mini"><span>${rr.length}건</span>${un.length?`<span class="rec-tag unchecked${must?'':' minor'}">미확인${un.length>1?' '+un.length:''}</span>`:''}${absent?'<span class="rec-tag absent">결근</span>':''}</span>
-      <span class="cal-body">${rr.map(r=>`<span class="cal-shift ${r.status}${mustCheck(r)?'':' minor'}"><span class="who">${esc(recordName(r))}</span><span class="t">${recordClock(r.actual||r.planned)}</span>${r.status==='done'?'':`<span class="rec-tag ${r.status}${mustCheck(r)?'':' minor'}">${recordStatus(r)}</span>`}</span>`).join('')}${total?`<span class="cal-total">${hrs(total)}h</span>`:''}</span></button>`);
-    if(isOpen) open=`<div class="cal-open"><div class="cal-open-head"><b>${d.getMonth()+1}월 ${d.getDate()}일 (${DOW[d.getDay()]})</b><button type="button" class="btn" data-day="${date}">닫기</button></div><ul class="rr-list">${rr.map(r=>recordRowHTML(r,'day')).join('')}</ul></div>`;
+    cells.push(`<button type="button" class="cal-cell${cls}" data-day="${date}" aria-expanded="${isOpen}" aria-label="${d.getMonth()+1}월 ${d.getDate()}일 ${DOW[d.getDay()]}요일 ${rr.length?`근무 ${rr.length}건`:"근무 없음"}${un.length?`, 미확인 ${un.length}건`:''}">${head}
+      <span class="cal-mini">${rr.length?`<span>${rr.length}건</span>`:''}${un.length?`<span class="rec-tag unchecked${must?'':' minor'}">미확인${un.length>1?' '+un.length:''}</span>`:''}${absent?'<span class="rec-tag absent">결근</span>':''}</span>
+      <span class="cal-body">${rr.map(r=>`<span data-shift="${esc(recordId(r))}" class="cal-shift ${r.status}${mustCheck(r)?'':' minor'}"><span class="who">${esc(recordName(r))}</span><span class="t">${recordClock(r.actual||r.planned)}</span>${r.status==='done'?'':`<span class="rec-tag ${r.status}${mustCheck(r)?'':' minor'}">${recordStatus(r)}</span>`}</span>`).join('')}${total?`<span class="cal-total">${hrs(total)}h</span>`:''}</span></button>`);
+    if(isOpen) open=recordDayHTML(date);
     // 누른 날의 근무는 그 주 바로 아래에 펼친다
     if(open && (d.getDay()===6 || d===days.at(-1))){ if(d.getDay()!==6) cells.push(`<div class="cal-cell blank" style="grid-column:span ${6-d.getDay()}" aria-hidden="true"></div>`); cells.push(open); open=''; }
   });
   return `<div class="cal">${cells.join('')}</div>`;
+}
+// 맨 위 목록 한 줄: 누르면 달력에서 그 근무가 열리고, 가장 잦은 '근무함'만 바로 누른다
+function recordTodoRowHTML(r){
+  const n=recRows.push({r,ctx:'todo'})-1, label=esc(recordDate(r)+' '+recordName(r));
+  return `<li class="rr"><button type="button" class="rr-open" data-open="${n}" aria-label="${label} 달력에서 열기"><span class="rr-date">${recordDate(r)}</span> <b class="rr-name">${esc(recordName(r))}</b> <span class="num">${recordClock(r.planned)}</span></button><button type="button" class="btn rr-btn done" data-mark="done" data-n="${n}" aria-label="${label} 근무함">근무함</button></li>`;
 }
 function recordTodoHTML(){
   const all=uncheckedRecords(), must=all.filter(mustCheck), rest=all.filter(r=>!mustCheck(r)), list=state.recordMinor?all:must;
   const now=new Date(), cur=monthKey(now), prev=monthKey(new Date(now.getFullYear(),now.getMonth()-1,1)), by={};
   must.forEach(r=>{const k=monthKey(r.d);by[k]=(by[k]||0)+1;});
   const monthName=k=>k===cur?'이번 달':k===prev?'지난달':(k.slice(0,4)===cur.slice(0,4)?'':k.slice(0,4)+'년 ')+Number(k.slice(5))+'월';
-  const limit=matchMedia('(min-width:1000px)').matches?8:4, shown=state.recordMore?list:list.slice(0,limit);
+  const limit=matchMedia('(min-width:1000px)').matches?6:3, shown=state.recordMore?list:list.slice(0,limit);
   const restName=rest.every(r=>staffById(r.who))?'사장 근무':'사장·명단에 없는 사람 근무';
   return `<section class="card rec-todo${must.length?' has':''}" aria-labelledby="recordTodoTitle">
     <h2 id="recordTodoTitle" tabindex="-1">${must.length?`확인 안 한 근무 <span class="num">${must.length}</span>건`:'모두 확인했어요'}</h2>
-    <p class="muted">${must.length?Object.entries(by).map(([k,n])=>`${monthName(k)} ${n}건`).join(' · ')+'. 확인 전에는 예정 시간으로 계산돼요.':'끝난 직원 근무에 확인 안 한 것이 없어요.'}</p>
-    ${shown.length?`<ul class="rr-list wide">${shown.map(r=>recordRowHTML(r,'todo')).join('')}</ul>`:''}
+    <p class="muted">${must.length?Object.entries(by).map(([k,n])=>`${monthName(k)} ${n}건`).join(' · ')+'. 누르면 달력에서 열려요.':'끝난 직원 근무에 확인 안 한 것이 없어요.'}</p>
+    ${shown.length?`<ul class="rr-list wide">${shown.map(recordTodoRowHTML).join('')}</ul>`:''}
     ${list.length>limit||rest.length?`<div class="rec-more">${list.length>limit?`<button type="button" class="btn" id="recordMore">${state.recordMore?'줄여 보기':`${list.length-limit}건 더 보기`}</button>`:''}${rest.length?`<button type="button" class="btn ghost" id="recordMinor" aria-pressed="${!!state.recordMinor}">${state.recordMinor?`${restName} 빼기`:`${restName} ${rest.length}건도 보기`}</button>`:''}</div>`:''}
   </section>`;
 }
@@ -965,19 +991,19 @@ function renderRecords(){
   const person=staffById(state.recordStaff), last=recUndo.at(-1);
   const html=`<div class="rec section">${recordTodoHTML()}
   <div class="bar" id="recordBar"><button class="btn" id="recordPrev" aria-label="이전 달">이전</button><div class="period">${y}년 ${m}월</div><button class="btn" id="recordNext" aria-label="다음 달">다음</button><label>사람 <select id="recordPerson"><option value="">전체</option>${S().staff.map(p=>`<option value="${esc(p.id)}" ${state.recordStaff===p.id?'selected':''}>${esc(p.name)}${p.role==='owner'?' · 사장':''}</option>`).join('')}</select></label><button class="btn" id="recordCopy">카톡용 글로 복사</button></div>
-  <div class="card" id="recordCal"><h3>${y}년 ${m}월 달력</h3><p class="muted">날짜를 누르면 그날 근무를 고칠 수 있어요.</p>${recordCalendarHTML(records)}<div class="cal-legend"><span class="unchecked">미확인</span><span class="done">근무함</span><span class="changed">시간 다름</span><span class="absent">결근</span><span>예정</span></div></div>
+  <div class="card" id="recordCal"><h3>${y}년 ${m}월 달력</h3><p class="muted">날짜를 누르면 바로 기록하거나 근무를 추가할 수 있어요.</p>${recordCalendarHTML(records)}<div class="cal-legend"><span class="unchecked">미확인</span><span class="done">근무함</span><span class="changed">시간 다름</span><span class="absent">결근</span><span>예정</span></div></div>
   <div class="card" id="recordSum"><h3>사람별 요약 (시간)</h3>${summary?`<div class="scroll"><table id="recordSummary"><thead><tr>${['근무자','예정 근무 수','예정 시간','실제 시간','근무함','시간 다름','결근','미확인'].map(t=>`<th>${t}</th>`).join('')}</tr></thead><tbody>${summary}</tbody></table></div>`:'<p class="muted">이 달에 입력된 근무가 없어요.</p>'}</div>
   <details class="card records" id="recordDetail" ${state.recordOpen?'open':''}><summary>상세 기록 <span class="muted">${person?esc(person.name)+' · ':''}${m}월 미확인 ${unchecked.length}건 / 전체 ${records.length}건</span></summary>
     <div class="rec-filter" role="group" aria-label="상세 기록 고르기"><button type="button" class="btn" data-filter="un" aria-pressed="${onlyUn}">미확인만 ${unchecked.length}</button><button type="button" class="btn" data-filter="all" aria-pressed="${!onlyUn}">전체 ${records.length}</button>${person?'<button type="button" class="btn ghost" id="recordEveryone">모든 사람 보기</button>':''}</div>
     ${detail.length?`<ul class="rr-list">${detail.map(r=>recordRowHTML(r,'detail')).join('')}</ul>`:`<p class="muted">${records.length?'이 달에는 미확인 근무가 없어요.':'입력된 근무 기록이 없습니다.'}</p>`}</details>
-  <p class="muted rec-sync">마지막 시트 동기화: ${sync?esc(new Date(sync.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))+' · 반영 '+Number(sync.applied||0)+'건 · 명단에 없는 이름: '+esc((sync.unknown||[]).join(', ')||'없음'):'아직 동기화 기록이 없어요'}<br>실제 입력된 주만 표시합니다. 미확인은 근무가 끝난 시각부터 셉니다.</p>
+  <p class="muted rec-sync">마지막 시트 동기화: ${sync?esc(new Date(sync.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))+' · 반영 '+Number(sync.applied||0)+'건 · 명단에 없는 이름: '+esc((sync.unknown||[]).join(', ')||'없음'):'아직 동기화 기록이 없어요'}<br>실제 입력된 주만 표시합니다. 미확인은 근무가 끝난 시각부터 세고, 확인 전에는 예정 시간으로 계산합니다.</p>
   ${last?`<div class="rec-undo" role="status"><span>${esc(last.text)}</span><button type="button" class="btn" id="recordUndo">되돌리기</button><button type="button" class="btn ghost" id="recordUndoClose" aria-label="되돌리기 알림 닫기">닫기</button></div>`:''}</div>`;
   // 1분마다 새로 읽을 때 달라진 것이 없으면 그대로 둔다(누르던 단추·입력하던 시각이 사라지지 않게)
   if(html===recHTML && main.querySelector('.rec')) return;
   recHTML=html; main.innerHTML=html;
   const $=q=>main.querySelector(q), on=(q,f)=>main.querySelectorAll(q).forEach(el=>el.onclick=()=>f(el));
   // 위쪽 목록 길이가 바뀌어도 누르던 곳이 밀리지 않게 그 카드 위치를 맞춘다
-  const redraw=sel=>{document.activeElement?.blur();const top=sel&&$(sel)?.getBoundingClientRect().top;render();if(top!=null&&$(sel))scrollBy(0,$(sel).getBoundingClientRect().top-top);};
+  const redraw=sel=>{document.activeElement?.blur();const top=sel&&$(sel)?.getBoundingClientRect().top, sheet=$('.cal-open')?.scrollTop;render();if(sheet&&$('.cal-open'))$('.cal-open').scrollTop=sheet;if(top!=null&&$(sel))scrollBy(0,$(sel).getBoundingClientRect().top-top);};
   const place={todo:null,day:'#recordCal',detail:'#recordDetail'};
   const mark=(n,chk,at)=>{
     if(Date.now()-recActAt<350) return; // 줄이 빠진 자리로 올라온 다음 근무가 두 번 눌리지 않게
@@ -988,7 +1014,7 @@ function renderRecords(){
     recActAt=Date.now();
     const before={chk:sh.chk,at:sh.at};
     sh.chk=chk; if(at!==undefined) sh.at=at;
-    recUndo.push({r,before,after:{chk:sh.chk,at:sh.at},text:`${recordName(r)} ${recordDate(r)} · ${chk?CHK[chk]:'확인 취소'}${chk==='changed'?' '+recordClock(parseRange(at)):''}`});
+    recUndo.push({items:[{r,before,after:{chk:sh.chk,at:sh.at}}],text:`${recordName(r)} ${recordDate(r)} · ${chk?CHK[chk]:'확인 취소'}${chk==='changed'?' '+recordClock(parseRange(at)):''}`});
     saveWeek(r.key); redraw(place[ctx]);
     // 키보드로 이어서 누를 수 있게 같은 자리의 다음 근무로 옮긴다
     const next=recRows[n]?.ctx===ctx&&$(`[data-mark][data-n="${n}"],[data-edit="${n}"]`);
@@ -999,28 +1025,71 @@ function renderRecords(){
     if(chk!=='changed'){mark(n,chk);return;}
     if(Date.now()-recActAt<350) return;
     const c=parseRange(r.sh.at)||parseRange(r.t);
-    state.recordTime={id:ctx+recordId(r),from:c?clock(c.s):'',to:c?clock(c.e):''}; redraw(place[ctx]); $('.rr-form input')?.focus({preventScroll:true});
+    state.recordAdd=null;state.recordTime={id:ctx+recordId(r),from:c?clock(c.s):'',to:c?clock(c.e):''}; redraw(place[ctx]); $('.rr-form input')?.focus({preventScroll:true});
   });
-  on('[data-edit]',el=>{const {r,ctx}=recRows[+el.dataset.edit];state.recordTime=null;state.recordEdit=ctx+recordId(r);redraw(place[ctx]);});
+  on('[data-edit]',el=>{const {r,ctx}=recRows[+el.dataset.edit];state.recordTime=state.recordAdd=null;state.recordEdit=ctx+recordId(r);redraw(place[ctx]);});
   const form=$('.rr-form');
   if(form){
-    const T=state.recordTime, n=+form.dataset.n, {r,ctx}=recRows[n], f=form.elements, preview=form.querySelector('.rr-preview');
+    const adding=form.id==='recordAddForm', T=adding?state.recordAdd:state.recordTime, n=+form.dataset.n, sel=adding?'#recordCal':place[recRows[n].ctx], f=form.elements, preview=form.querySelector('.rr-preview');
     f.from.value=T.from; f.to.value=T.to;
-    const show=()=>{T.from=f.from.value;T.to=f.to.value;const x=rangeText(T.from,T.to), c=x.text&&shiftCalc(x.text,S());preview.textContent=x.err||`${recordClock(c)} · ${hrs(c.hours)}시간`;preview.classList.toggle('bad',!!x.err);return x;};
+    const show=()=>{T.from=f.from.value;T.to=f.to.value;if(adding)T.who=f.who.value;const x=rangeText(T.from,T.to), c=x.text&&shiftCalc(x.text,S());preview.textContent=x.err||`${recordClock(c)} · ${hrs(c.hours)}시간`;preview.classList.toggle('bad',!!x.err);return x;};
     show(); form.oninput=show;
-    form.onsubmit=e=>{e.preventDefault();const x=show();if(x.text) mark(n,'changed',x.text);};
-    form.querySelector('[data-cancel]').onclick=()=>{state.recordTime=null;redraw(place[ctx]);};
+    form.onsubmit=e=>{e.preventDefault();const x=show();if(!x.text)return;if(adding)addShift(T.who,x.text);else mark(n,'changed',x.text);};
+    form.querySelector('[data-cancel]').onclick=()=>{state.recordTime=state.recordAdd=null;redraw(sel);};
   }
+  // 저장 모양은 스케줄 탭의 근무 추가와 같다({who,t}, 출근 순). 이미 끝난 근무는 나온 것이 확실하니 근무함까지 적는다
+  const addShift=(who,t)=>{
+    if(Date.now()-recActAt<350) return; recActAt=Date.now();
+    const d=parseYmd(state.recordDay), key=weekStartKey(d), i=d.getDay(), w=ensureWeek(key), sh={who,t};
+    if(shiftOver(d,sh)) sh.chk='done';
+    w.days[i].shifts.push(sh); sortWeek(w);
+    const r=recordOf(key,i,w.days[i].shifts.indexOf(sh),sh,d);
+    recUndo.push({items:[{r,added:true,after:{chk:sh.chk,at:sh.at}}],text:`${recordName(r)} ${recordDate(r)} · 근무 추가 ${recordClock(r.planned)}`});
+    state.recordAdd=null;state.recordFocus=recordId(r);saveWeek(key);redraw('#recordCal');$('#recordDayTitle')?.focus({preventScroll:true});
+  };
+  on('#recordAddOpen',()=>{
+    const rr=dayRecords(state.recordDay), p=S().staff.find(p=>!p.archived&&p.role!=='owner'&&!rr.some(r=>r.who===p.id))||S().staff.find(p=>!p.archived&&!rr.some(r=>r.who===p.id)), c=rr.find(mustCheck)?.planned;
+    state.recordTime=state.recordEdit=null;state.recordAdd={who:p.id,from:c?clock(c.s):'18:30',to:c?clock(c.e):'22:30'};redraw('#recordCal');
+    $('#recordAddForm').scrollIntoView({block:'nearest'});$('#recordAddForm select').focus({preventScroll:true});
+  });
+  on('#recordAllDone',()=>{
+    if(Date.now()-recActAt<350) return; recActAt=Date.now();
+    const rr=dayRecords(state.recordDay).filter(r=>r.status==='unchecked'); if(!rr.length){redraw('#recordCal');return;}
+    const items=rr.map(r=>{const before={chk:r.sh.chk,at:r.sh.at};r.sh.chk='done';return {r,before,after:{chk:'done',at:r.sh.at}};});
+    recUndo.push({items,text:`${recordDate(rr[0])} ${rr.length}건 모두 근무함`});
+    state.recordTime=state.recordEdit=state.recordAdd=null;saveWeek(rr[0].key);redraw('#recordCal');$('#recordDayTitle')?.focus({preventScroll:true});
+  });
   on('#recordUndo',()=>{
-    const u=recUndo.pop(), sh=findShift(u.r,x=>x.chk===u.after.chk&&x.at===u.after.at), todo=$('.rec-todo').getBoundingClientRect().bottom>0;
-    if(sh){for(const k of ['chk','at']){if(u.before[k]===undefined)delete sh[k];else sh[k]=u.before[k];}saveWeek(u.r.key);}
+    const u=recUndo.pop(), todo=$('.rec-todo').getBoundingClientRect().bottom>0&&!state.recordDay; let n=0;
+    u.items.forEach(({r,before,after,added})=>{
+      const sh=findShift(r,x=>x.chk===after.chk&&x.at===after.at); if(!sh) return; n++;
+      if(added){const list=state.weeks[r.key].days[r.i].shifts;list.splice(list.indexOf(sh),1);}
+      else for(const k of ['chk','at']){if(before[k]===undefined)delete sh[k];else sh[k]=before[k];}
+      saveWeek(r.key);
+    });
+    state.recordTime=state.recordEdit=state.recordAdd=null;
     redraw(todo?null:['#recordDetail','#recordSum','#recordCal'].find(q=>$(q).getBoundingClientRect().top<innerHeight/2));
-    toast(sh?'되돌렸어요':'그 뒤에 근무표가 바뀌어 되돌리지 못했어요');
+    $('#recordDayTitle')?.focus({preventScroll:true});
+    toast(n===u.items.length?'되돌렸어요':n?'바뀐 근무는 빼고 되돌렸어요':'그 뒤에 근무표가 바뀌어 되돌리지 못했어요');
   });
   on('#recordUndoClose',()=>{recUndo.length=0;render();});
   on('#recordMore',()=>{state.recordMore=!state.recordMore;render();});
   on('#recordMinor',()=>{state.recordMinor=!state.recordMinor;render();});
-  on('[data-day]',el=>{state.recordTime=state.recordEdit=null;state.recordDay=state.recordDay===el.dataset.day?null:el.dataset.day;redraw('#recordCal');});
+  const openDay=(date,shift)=>{
+    const first=!state.recordDay; state.recordTime=state.recordAdd=state.recordEdit=null;
+    state.recordDay=date; state.recordFocus=shift||null; if(shift) state.recordEdit='day'+shift;
+    redraw('#recordCal'); const box=$('.cal-open'); if(!box) return;
+    const sheet=getComputedStyle(box).position==='fixed';
+    if(!sheet) box.scrollIntoView({block:'nearest'});
+    else if(first&&!matchMedia('(prefers-reduced-motion:reduce)').matches) box.animate([{transform:'translateY(100%)'},{transform:'none'}],{duration:180,easing:'ease-out'});
+    if(sheet) box.querySelector('.rr.focus')?.scrollIntoView({block:'nearest'});
+    $('#recordDayTitle').focus({preventScroll:true});
+  };
+  const closeDay=()=>{const date=state.recordDay;state.recordDay=state.recordTime=state.recordAdd=state.recordEdit=null;redraw('#recordCal');$(`button[data-day="${date}"]`)?.focus({preventScroll:true});};
+  main.querySelectorAll('[data-day]').forEach(el=>el.onclick=e=>{const sh=e.target.closest('[data-shift]')?.dataset.shift;if(!sh&&state.recordDay===el.dataset.day)closeDay();else openDay(el.dataset.day,sh);});
+  on('[data-close]',closeDay);
+  if($('.cal-open')) $('.cal-open').onkeydown=e=>{if(e.key==='Escape')closeDay();};
+  on('[data-open]',el=>{const {r}=recRows[+el.dataset.open];state.month=monthKey(r.d);if(state.recordStaff&&state.recordStaff!==r.who)state.recordStaff='';openDay(r.date,recordId(r));});
   on('[data-filter]',el=>{state.recordFilter=el.dataset.filter;redraw('#recordDetail');});
   on('#recordEveryone',()=>{state.recordStaff='';redraw('#recordDetail');});
   on('[data-un]',el=>{state.recordStaff=el.dataset.un;state.recordFilter='un';state.recordOpen=true;render();$('#recordDetail').scrollIntoView({block:'start'});});
