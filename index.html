@@ -489,6 +489,18 @@ const DED_LABEL={none:"공제 없음","3.3":"3.3% 원천징수","4":"4대보험"
 // 달별 공제: p.deductFrom["YYYY-MM"] = 그 달부터 적용할 공제 방식. 없으면 p.deduct
 function deductOf(p,mk){ const h=p&&p.deductFrom||{}; const k=Object.keys(h).filter(x=>x<=mk).sort().at(-1); return k?h[k]:(p.deduct||"none"); }
 function wageOf(p,mk){ const h=p&&p.wageFrom||{}; const k=Object.keys(h).filter(x=>x<=mk).sort().at(-1); return k?h[k]:p.wage; }
+// 새 급여 방식은 2027년 이후 이력만 적용한다. 필드 없는 기존 문서는 시급 그대로.
+function payOf(p,mk){const h=p.payFrom||{}, k=Object.keys(h).filter(x=>x>="2027-01"&&x<=mk).sort().at(-1);return k?h[k]:{mode:"hourly",amount:0};}
+function laborLimit(mk){const c=S().laborLimit;return c&&c.from>="2027-01"&&mk>=c.from&&c.amount!==""&&Number.isFinite(Number(c.amount))?Math.max(0,Math.round(Number(c.amount))):null;}
+function monthlyMode(mk){return laborLimit(mk)!==null||S().staff.some(p=>payOf(p,mk).mode==="fixed");}
+function budgetNotice(R){return R.limit===null?"":`<div class="banner">월 인건비 한도 ${won(R.limit)}원 · 사장 급여는 한도에서 남는 금액${R.over?` · 한도 ${won(R.over)}원 초과 (사장 급여 0원)`:""}${R.ownerMissing?" · 사장 한 명을 지정해야 잔액을 배정할 수 있어요.":""}${S().laborLimit?.includeEmployer?" · 사업주 보험 부담금 계산이 없어 해당 금액은 미반영입니다.":""}</div>`;}
+// 월 지급총액을 달력 날짜 수로 균등 배분. 누적액의 차이를 써 1원 단위 월 합계도 보존한다.
+function dailyShare(amount,d){const n=new Date(d.getFullYear(),d.getMonth()+1,0).getDate(),i=d.getDate();return Math.round(amount*i/n)-Math.round(amount*(i-1)/n);}
+function allocatedWeek(start){const months={}, per={}, dates=Array.from({length:7},(_,i)=>addDays(start,i));let budget=0;
+  dates.forEach(d=>{const mk=monthKey(d),R=months[mk]||(months[mk]=computeMonth(mk,false));R.rows.forEach(r=>per[r.p.id]=(per[r.p.id]||0)+dailyShare(r.gross,d));budget+=dailyShare(R.limit??monthBudget(S()),d);});
+  return {per,budget,months};
+}
+function newWeek(start){return Array.from({length:7},(_,i)=>monthKey(addDays(start,i))).some(monthlyMode);}
 function emptyWeek(key){ return {start:key, days:Array.from({length:7},()=>({shifts:[],note:""}))}; }
 function ensureWeek(key){ if(!state.weeks[key]) state.weeks[key]=emptyWeek(key); return state.weeks[key]; }
 const AV={ok:"가능",open:"오픈만",close:"마감만",no:"불가"}, AV_CYCLE=["","ok","open","close","no"];
@@ -573,9 +585,9 @@ const monthBudget=set=>set.budget??BUDGET_DEFAULT;
 // 하루 예산(사장 포함): 평일·주말(기본 금·토) 따로. 주휴는 주 단위라 하루 인건비에 넣지 않는다.
 const DAY_BUDGET_DEFAULT=100000, WEEKEND_BUDGET_DEFAULT=150000, WEEKEND_DAYS_DEFAULT=[5,6];
 const weekendDays=set=>set.weekendDays??WEEKEND_DAYS_DEFAULT;
-const dayBudgetOf=(d,set)=>weekendDays(set).includes(d.getDay())?(set.weekendBudget??WEEKEND_BUDGET_DEFAULT):(set.dayBudget??DAY_BUDGET_DEFAULT);
-function dayCost(day,d,set){let c=0;(day?day.shifts:[]).forEach(sh=>{const p=staffById(sh.who),x=effCalc(sh,set);if(!p||!x)return;const wg=wageOf(p,monthKey(d));c+=x.hours*wg+(set.night&&p.role!=="owner"?x.night*wg*0.5:0);});return Math.round(c);}
-function dayBudgetHTML(day,d,set){const b=dayBudgetOf(d,set),c=dayCost(day,d,set);if(!b)return "";const over=c>b;return `<span class="dbud ${over?"over":c?"ok":""}">${c?`<b>${won(c)}</b> / `:"예산 "}${won(b)}원${c?(over?` · ${won(c-b)} 초과`:` · ${won(b-c)} 남음`):""}</span>`;}
+const dayBudgetOf=(d,set)=>monthlyMode(monthKey(d))?dailyShare(laborLimit(monthKey(d))??monthBudget(set),d):weekendDays(set).includes(d.getDay())?(set.weekendBudget??WEEKEND_BUDGET_DEFAULT):(set.dayBudget??DAY_BUDGET_DEFAULT);
+function dayCost(day,d,set){if(monthlyMode(monthKey(d)))return computeMonth(monthKey(d),false).rows.reduce((a,r)=>a+dailyShare(r.gross,d),0);let c=0;(day?day.shifts:[]).forEach(sh=>{const p=staffById(sh.who),x=effCalc(sh,set);if(!p||!x)return;const wg=wageOf(p,monthKey(d));c+=x.hours*wg+(set.night&&p.role!=="owner"?x.night*wg*0.5:0);});return Math.round(c);}
+function dayBudgetHTML(day,d,set){const b=dayBudgetOf(d,set),c=dayCost(day,d,set);if(!b&&!monthlyMode(monthKey(d)))return "";const over=c>b;return `<span class="dbud ${over?"over":c?"ok":""}">${monthlyMode(monthKey(d))?"월 급여 배분 ":""}${c?`<b>${won(c)}</b> / `:"예산 "}${won(b)}원${c?(over?` · ${won(c-b)} 초과`:` · ${won(b-c)} 남음`):""}</span>`;}
 const weekDayBudget=(start,set)=>{let b=0;for(let i=0;i<7;i++)b+=dayBudgetOf(addDays(start,i),set);return b;};
 const monthDayBudget=(mk,set)=>monthDays(mk).reduce((a,d)=>a+dayBudgetOf(d,set),0);
 function weekBudget(start,set){let b=0;for(let i=0;i<7;i++){const d=addDays(start,i);b+=monthBudget(set)/new Date(d.getFullYear(),d.getMonth()+1,0).getDate();}return Math.round(b);}
@@ -595,6 +607,11 @@ function monthCost(mk,set){
 }
 function weekTotalsHTML(wk,set){
   const tot={}, start=parseYmd(state.weekKey), show=state.showPay;
+  if(newWeek(start)){
+    const A=allocatedWeek(start), R=Object.values(A.months), people=set.staff.filter(p=>p.id in A.per), total=Object.values(A.per).reduce((a,v)=>a+v,0);
+    const time=id=>(wk?.days||[]).flatMap(d=>d.shifts).filter(sh=>sh.who===id).reduce((a,sh)=>a+(effCalc(sh,set)?.hours||0),0);
+    return `<div class="card" style="margin-top:14px"><select id="payView" class="totals-view" aria-label="이번 주 합계 보기"><option value="0" ${show?"":"selected"}>이번 주 합계</option><option value="1" ${show?"selected":""}>이번 주 합계(월 급여 배분 포함)</option></select><div class="scroll"><table><thead><tr><th>이름</th><th>이번 주 시간</th>${show?"<th>주간 배분 (세전)</th><th>기준</th>":""}</tr></thead><tbody>${people.map(p=>`<tr><td>${esc(p.name)}</td><td>${hrs(time(p.id))}h</td>${show?`<td>${won(A.per[p.id])}원</td><td>${p.role==="owner"?"한도 적용 월: 한도에서 남는 금액":"월 지급총액의 날짜별 배분"}</td>`:""}</tr>`).join("")}</tbody></table></div>${show?`<p class="muted">월 지급총액을 달력 날짜 수로 나눈 참고 금액입니다. 실제 주급이 아닙니다. 결근·시간 다름은 월 급여에 반영됩니다. 달 경계는 각 달 금액을 따로 배분합니다. 원 단위 배분으로 주별 합계와 한도 배분에 소액 차이가 있을 수 있어요.</p><p>이번 주 ${won(total)} / 한도·예산 배분 ${won(A.budget)}원</p>${Object.entries(A.months).map(([mk,r])=>`<div>${esc(mk)} ${budgetNotice(r)}</div>`).join("")}`:""}</div>`;
+  }
   if(wk) wk.days.forEach(day=>day.shifts.forEach(sh=>{const c=effCalc(sh,set); if(!c) return; tot[sh.who]=tot[sh.who]||{h:0,n:0,d:0}; tot[sh.who].h+=c.hours; tot[sh.who].n+=c.night; tot[sh.who].d++;}));
   let rows="", sumH=0, sumPay=0, sumHol=0, staffCost=0;
   set.staff.filter(p=>tot[p.id]).forEach(p=>{
@@ -620,24 +637,25 @@ function weekTotalsHTML(wk,set){
 }
 // 사람별 근무표: 행=직원, 열=요일 (보기 전용, 편집은 아래 요일 칸에서) + 주 예산(wk.budget, wk.budgetBase: all=사장 포함 | staff=직원만)
 function personGridHTML(wk,start,set){
+  const allocation=newWeek(start)?allocatedWeek(start):null;
   const mk=monthKey(start), days=wk?wk.days:[], ids=[...new Set(days.flatMap(d=>d.shifts.map(sh=>sh.who)))];
   const first=id=>Math.min(...days.flatMap(d=>d.shifts.filter(sh=>sh.who===id).map(shiftStart)));
-  const people=set.staff.filter(p=>ids.includes(p.id)).sort((a,b)=>first(a.id)-first(b.id));
+  const people=set.staff.filter(p=>ids.includes(p.id)||(allocation&&p.id in allocation.per)).sort((a,b)=>first(a.id)-first(b.id));
   let tot=0,staffPay=0,ownerPay=0;
-  const rows=people.map(p=>{let h=0;const cells=[0,1,2,3,4,5,6].map(i=>{const c=days[i].shifts.filter(sh=>sh.who===p.id).map(sh=>{const x=effCalc(sh,set);if(!x)return sh.chk==="absent"?'<span class="muted">결근</span>':"";h+=x.hours;return `${clock(x.s)}–${clock(x.e)}<small>${hrs(x.hours)}h</small>`;}).join("<br>");return `<td class="${c?"on":""}">${c}</td>`;}).join("");
-    const wg=wageOf(p,mk), owner=p.role==="owner", hol=!owner&&h>=15?Math.min(h,40)/40*8*wg:0, pay=Math.round(h*wg+hol); tot+=h; if(owner) ownerPay+=pay; else staffPay+=pay;
+  const rows=people.map(p=>{let h=0;const cells=[0,1,2,3,4,5,6].map(i=>{const c=(days[i]?.shifts||[]).filter(sh=>sh.who===p.id).map(sh=>{const x=effCalc(sh,set);if(!x)return sh.chk==="absent"?'<span class="muted">결근</span>':"";h+=x.hours;return `${clock(x.s)}–${clock(x.e)}<small>${hrs(x.hours)}h</small>`;}).join("<br>");return `<td class="${c?"on":""}">${c}</td>`;}).join("");
+    const wg=wageOf(p,mk), owner=p.role==="owner", hol=!allocation&&!owner&&h>=15?Math.min(h,40)/40*8*wg:0, pay=allocation?(allocation.per[p.id]||0):Math.round(h*wg+hol); tot+=h; if(owner) ownerPay+=pay; else staffPay+=pay;
     return `<tr><th>${esc(p.name)}${owner?' <span class="chip owner">사장</span>':""}</th>${cells}<td class="sum"><b>${hrs(h)}h</b><small>${won(pay)}원${hol?" (주휴 포함)":""}</small></td></tr>`;}).join("");
   const hd=[0,1,2,3,4,5,6].map(i=>{const d=addDays(start,i),hol=holidayOf(d);return `<th class="${i===0||hol?"sun":""} ${i===6?"sat":""}">${d.getDate()} ${DOW[i]}</th>`;}).join("");
-  const own=Number(wk&&wk.budget||0), budget=own||weekDayBudget(start,set), base=own?((wk&&wk.budgetBase)||"all"):"all", used=base==="staff"?staffPay:staffPay+ownerPay, diff=budget-used;
+  const own=allocation?0:Number(wk&&wk.budget||0), budget=allocation?allocation.budget:own||weekDayBudget(start,set), base=own?((wk&&wk.budgetBase)||"all"):"all", used=base==="staff"?staffPay:staffPay+ownerPay, diff=budget-used;
   const status=budget?(diff>=0?`<b class="bud ok">예산 ${won(budget)} · ${won(diff)}원 남음</b>`:`<b class="bud over">예산 ${won(budget)} · ${won(-diff)}원 초과</b>`):`<span class="muted">주 예산 없음</span>`;
   return `<details class="card pgrid" open style="margin-bottom:14px"><summary><h3 style="display:inline">사람별 근무표</h3> ${status}</summary>
-    <div class="bar" style="margin:10px 0">
-      <label>이번 주 예산 <input id="wkBudget" class="num" inputmode="numeric" style="width:120px" value="${own?won(own):""}" placeholder="${won(weekDayBudget(start,set))}"> 원${own?"":' <small class="muted">(하루 예산 합)</small>'}</label>
-      <select id="wkBase" aria-label="예산 기준"><option value="all" ${base==="all"?"selected":""}>사장 포함</option><option value="staff" ${base==="staff"?"selected":""}>직원만</option></select>
+    ${allocation?'<p class="muted">월 지급총액·한도를 달력 날짜 수로 균등 배분한 참고 금액 (실제 주급 아님). 사장은 한도에서 남는 금액입니다.</p>':""}<div class="bar" style="margin:10px 0">
+      <label>이번 주 예산 <input ${allocation?"disabled":""} id="wkBudget" class="num" inputmode="numeric" style="width:120px" value="${own?won(own):""}" placeholder="${won(allocation?allocation.budget:weekDayBudget(start,set))}"> 원${allocation?" (월 한도 배분)":own?"":' <small class="muted">(하루 예산 합)</small>'}</label>
+      <select ${allocation?"disabled":""} id="wkBase" aria-label="예산 기준"><option value="all" ${base==="all"?"selected":""}>사장 포함</option><option value="staff" ${base==="staff"?"selected":""}>직원만</option></select>
       <span class="muted" style="font-size:.85rem">직원 ${won(staffPay)}원 + 사장 ${won(ownerPay)}원 = <b>${won(staffPay+ownerPay)}원</b> · ${hrs(tot)}h${budget?` · 예산 대비 ${Math.round(used/budget*100)}%`:""}</span>
     </div>
     ${people.length?`<div class="scroll"><table class="pg"><thead><tr><th>이름</th>${hd}<th>주 합계</th></tr></thead><tbody>${rows}</tbody></table></div>`:`<p class="muted">아직 이 주에 근무가 없어요.</p>`}
-    <p class="muted" style="font-size:.75rem;margin:6px 0 0">금액 = 시간 × 그 달 시급 + 주휴(주 15시간 이상 직원). 이번 주 예산 칸을 비우면 하루 예산(평일·주말)을 더한 값으로 봐요. 적으면 그 주만 따로 저장돼요. 수정은 아래 요일 칸에서 하면 바로 바뀌어요.</p></details>`;
+    <p class="muted" style="font-size:.75rem;margin:6px 0 0">${allocation?"월 지급총액과 한도·예산 배분을 표시하며 기존 주별 예산 입력은 이 기간에 적용하지 않아요. 원 단위 배분으로 소액 차이가 있을 수 있어요.":"금액 = 시간 × 그 달 시급 + 주휴(주 15시간 이상 직원). 이번 주 예산 칸을 비우면 하루 예산(평일·주말)을 더한 값으로 봐요. 적으면 그 주만 따로 저장돼요. 수정은 아래 요일 칸에서 하면 바로 바뀌어요."}</p></details>`;
 }
 function renderSchedule(){
   if(state.scheduleNotice){renderScheduleNotice();return;}
@@ -897,18 +915,22 @@ function computeMonth(mk, project, confirmedOnly=false, withHoliday){
       holidayWeeks.push({start:st, per});
     });
   }
-  const rows=set.staff.filter(p=>res[p.id]||allowancesOf(mk,p.id).some(a=>a.amt)).map(p0=>{
+  const limit=laborLimit(mk);
+  const rows=set.staff.filter(p=>res[p.id]||allowancesOf(mk,p.id).some(a=>a.amt)||(!p.archived&&(payOf(p,mk).mode==="fixed"||(limit!==null&&p.role==="owner")))).map(p0=>{
     const p={...p0,wage:wageOf(p0,mk),deduct:deductOf(p0,mk)}, r=get(p.id), owner=p.role==="owner";
-    const base=Math.round(r.hours*p.wage);
+    const fixed=!owner&&payOf(p,mk).mode==="fixed";
+    const base=fixed?Math.max(0,Math.round(Number(payOf(p,mk).amount)||0)):Math.round(r.hours*p.wage);
     const nightPay= !owner && set.night ? Math.round(r.night*p.wage*0.5) : 0;
     let hol=0, holH=0;
-    if(!owner && holidayOn) holidayWeeks.forEach(w=>{const h=w.per[p.id]||0; if(h>=15){const hh=Math.min(h,40)/40*8; holH+=hh; hol+=Math.round(hh*p.wage);}});
+    if(!owner && !fixed && holidayOn) holidayWeeks.forEach(w=>{const h=w.per[p.id]||0; if(h>=15){const hh=Math.min(h,40)/40*8; holH+=hh; hol+=Math.round(hh*p.wage);}});
     const extras=allowancesOf(mk,p.id).filter(a=>a.amt), extra=extras.reduce((a,x)=>a+x.amt,0);
     const gross=base+nightPay+hol+extra;
     const ded= owner? {items:[],total:0} : deduction(p,gross);
-    return {p, owner, hours:r.hours, night:r.night, days:r.days.size, log:r.log, base, nightPay, hol, holH, extras, extra, gross, ded, net:gross-ded.total, est:r.log.some(l=>l.est)};
+    return {p, owner, fixed, hours:r.hours, night:r.night, days:r.days.size, log:r.log, base, nightPay, hol, holH, extras, extra, gross, ded, net:gross-ded.total, est:r.log.some(l=>l.est)};
   });
-  return {rows, estDays, filledDays, total:days.length, unchecked, absent};
+  const staffGross=rows.filter(r=>!r.owner).reduce((a,r)=>a+r.gross,0), owners=rows.filter(r=>r.owner);
+  if(limit!==null) owners.forEach((r,i)=>{r.residual=true;r.base=i===0?Math.max(0,limit-staffGross):0;r.gross=r.net=r.base;r.extra=r.hol=r.nightPay=0;r.extras=[];});
+  return {rows, limit, over:limit===null?0:Math.max(0,staffGross-limit), ownerMissing:limit!==null&&owners.length!==1, estDays, filledDays, total:days.length, unchecked, absent};
 }
 function renderPayroll(){
   const set=S(); if(!set.staff.length){ main.innerHTML=noStaff(); return; }
@@ -925,6 +947,7 @@ function renderPayroll(){
     <span class="grow"></span>
     <label class="check" style="padding:0"><input type="checkbox" id="proj" ${state.project?"checked":""}> <span>스케줄 없는 주는 직전 주 그대로로 예상</span></label>
   </div>`;
+  html+=budgetNotice(R);
   if(R.unchecked) html+=`<div class="banner">실제 근무 체크를 안 한 지난 근무가 ${R.unchecked}건 있어요. 체크 전까지는 예정 시간으로 계산돼요. 스케줄 탭에서 <b>근무함 · 시간 다름 · 결근</b>을 눌러 주세요.</div>`;
   if(R.estDays) html+=`<div class="banner">${R.total}일 중 ${R.filledDays}일은 입력된 스케줄, ${R.estDays}일은 직전 주 패턴으로 예상한 값이에요. 예상이 섞인 사람은 <span class="chip est">예상 포함</span>으로 표시돼요.</div>`;
   else if(!R.filledDays) html+=`<div class="banner">이 달에는 입력된 스케줄이 없어요.</div>`;
@@ -934,8 +957,8 @@ function renderPayroll(){
     <div class="stat"><div class="k">합계</div><div class="v">${won(staffCost+ownerCost)}원</div><div class="s">매출 대비 ${pct(staffCost+ownerCost)}</div></div>
     <div class="stat"><label class="k" for="sales">이 달 매출 (원)</label><input id="sales" type="text" inputmode="numeric" class="num" style="width:100%;margin-top:4px" value="${sales?won(sales):""}" placeholder="13,000,000"></div>
   </div>`;
-  const tr=r=>`<tr><td>${esc(r.p.name)} ${r.owner?'<span class="chip owner">사장</span>':""} ${r.est?'<span class="chip est">예상 포함</span>':""}</td>
-    <td class="num">${r.days}</td><td class="num">${hrs(r.hours)}</td><td class="num">${hrs(confirmedRow(r)?.hours||0)}</td><td class="num">${won(confirmedRow(r)?.net||0)}</td><td class="num">${won(r.net-(confirmedRow(r)?.net||0))}</td><td class="num"><input class="num wage-in" data-wage="${r.p.id}" inputmode="numeric" value="${won(r.p.wage)}" aria-label="${esc(r.p.name)} 시급"></td><td class="num">${won(r.base)}</td>
+  const tr=r=>`<tr><td>${esc(r.p.name)} ${r.owner?'<span class="chip owner">사장</span>':""} ${r.residual?"한도에서 남는 금액":r.fixed?"월 고정급 (주휴 포함)":""} ${r.est?'<span class="chip est">예상 포함</span>':""}</td>
+    <td class="num">${r.days}</td><td class="num">${hrs(r.hours)}</td><td class="num">${hrs(confirmedRow(r)?.hours||0)}</td><td class="num">${won(confirmedRow(r)?.net||0)}</td><td class="num">${won(r.net-(confirmedRow(r)?.net||0))}</td><td class="num"><input class="num wage-in" ${r.fixed||r.residual?"disabled":""} data-wage="${r.p.id}" inputmode="numeric" value="${won(r.p.wage)}" aria-label="${esc(r.p.name)} 시급"></td><td class="num">${won(r.base)}</td>
     <td class="num">${r.nightPay?won(r.nightPay):"–"}</td><td class="num">${r.hol?won(r.hol):"–"}</td><td class="num">${r.extra?won(r.extra):"–"}</td><td class="num"><b>${won(r.gross)}</b></td>
     <td class="num">${r.owner?"–":`<select class="ded-in" data-ded="${r.p.id}" aria-label="${esc(r.p.name)} 공제">${Object.entries(DED_LABEL).map(([k,v])=>`<option value="${k}" ${r.p.deduct===k?"selected":""}>${v}</option>`).join("")}</select><br>${r.ded.total?"−"+won(r.ded.total):"0"}`}</td><td class="num"><b>${won(r.net)}</b></td>
     <td>${r.owner?"":`<button class="btn small" data-slip="${r.p.id}">명세서</button>`}</td></tr>`;
@@ -982,7 +1005,7 @@ const SLIP_MSG=`안녕하세요. 하라고지페입니다.
 function slipText(row){
   const set=S(), [y,m]=state.month.split("-").map(Number);
   const L=[`[${set.shop}] ${y}년 ${m}월 급여명세서`,`성명: ${row.p.name}${row.p.empNo?" (사번 "+row.p.empNo+")":""}`,`근무: ${row.days}일 / ${hrs(row.hours)}시간`, `지급일: ${payDate(state.month)}`, "",
-    "근무 확인된 내역만 반영 (근무함: 예정 시간 / 시간 다름: 실제 시간)", "■ 지급", `기본급 ${won(row.base)}원 (${hrs(row.hours)}h × ${won(row.p.wage)}원)`];
+    row.fixed?"월 고정급은 근무시간과 무관하며 주휴 포함. 근무 내역은 확인된 기록만 표시":"근무 확인된 내역만 반영 (근무함: 예정 시간 / 시간 다름: 실제 시간)", "■ 지급", `기본급 ${won(row.base)}원 (${row.fixed?"월 고정급 · 주휴 포함":hrs(row.hours)+"h × "+won(row.p.wage)+"원"})`];
   if(row.nightPay) L.push(`야간근로수당 ${won(row.nightPay)}원 (${hrs(row.night)}h × ${won(row.p.wage)}원 × 0.5)`);
   if(row.hol) L.push(`주휴수당 ${won(row.hol)}원 (${hrs(row.holH)}h × ${won(row.p.wage)}원)`);
   row.extras.forEach(a=>L.push(`${a.name||"수당"} ${won(a.amt)}원${a.memo?" ("+a.memo+")":""}`));
@@ -1009,7 +1032,7 @@ function renderSlip(){
     <button class="btn" id="imgSave" ${row?"":"disabled"}>이미지 저장</button>
     <button class="btn" id="msgCopy" ${row?"":"disabled"}>안내 멘트 복사</button>
   </div>
-  <p class="muted" style="margin:-6px 0 12px;font-size:.82rem">명세서는 근무 확인된 근무만 반영해요. 근무함은 예정 시간, 시간 다름은 실제 시간으로 계산하며 미확인·결근은 제외해요.</p>`;
+  <p class="muted" style="margin:-6px 0 12px;font-size:.82rem">${row?.fixed?"월 고정급은 근무시간과 무관하며 주휴를 포함해요. 아래 근무 내역과 야간가산은 확인된 기록만 반영해요.":"명세서는 근무 확인된 근무만 반영해요."} 근무함은 예정 시간, 시간 다름은 실제 시간으로 계산하며 미확인·결근은 제외해요.</p>`;
   const unconfirmed=monthDays(state.month).reduce((n,d)=>n+(state.weeks[weekStartKey(d)]?.days[d.getDay()]?.shifts||[]).filter(sh=>sh.who===state.slipStaff&&!sh.chk).length,0);
   if(unconfirmed)html+=`<div class="banner">확인 안 된 근무 ${unconfirmed}건은 명세서에 들어가지 않았어요</div>`;
   html+=allowanceEditorHTML();
@@ -1061,14 +1084,14 @@ function slipHTML(row){
     <div><span>사번</span><span class="num">${esc(row.p.empNo||"–")}</span></div>
     <div><span>지급일</span><span>${payDate(state.month)}</span></div>
     <div><span>귀속기간</span><span class="num">${y}.${pad(m)}.01 – ${y}.${pad(m)}.${last}</span></div>
-    <div><span>시급</span><span class="num">${won(row.p.wage)}원</span></div>
+    <div><span>${row.fixed?"월 고정급":"시급"}</span><span class="num">${won(row.fixed?row.base:row.p.wage)}원</span></div>
     <div><span>근로일수</span><span class="num">${row.days}일</span></div>
     <div><span>총 근로시간</span><span class="num">${hrs(row.hours)}시간</span></div>
     <div><span>사업장</span><span>${esc(set.shop)}</span></div>
   </div>
   <div class="cols">
     <div><h3>지급 항목</h3>
-      <div class="row"><span>기본급<small>${hrs(row.hours)}h × ${won(row.p.wage)}원</small></span><span class="num">${won(row.base)}</span></div>
+      <div class="row"><span>기본급<small>${row.fixed?"월 고정급 · 주휴 포함":hrs(row.hours)+"h × "+won(row.p.wage)+"원"}</small></span><span class="num">${won(row.base)}</span></div>
       ${row.nightPay?`<div class="row"><span>야간근로수당<small>${hrs(row.night)}h × ${won(row.p.wage)}원 × 0.5</small></span><span class="num">${won(row.nightPay)}</span></div>`:""}
       ${row.hol?`<div class="row"><span>주휴수당<small>${hrs(row.holH)}h × ${won(row.p.wage)}원</small></span><span class="num">${won(row.hol)}</span></div>`:""}
       ${row.extras.map(a=>`<div class="row"><span>${esc(a.name||"수당")}${a.memo?`<small>${esc(a.memo)}</small>`:""}</span><span class="num">${won(a.amt)}</span></div>`).join("")}
@@ -1083,7 +1106,7 @@ function slipHTML(row){
   <div class="days"><h3>근무 기록 <small>(단위: 시간 · 주 단위, 일~토)</small></h3>
     <div class="scroll"><table><tbody>
     ${weeks.map(w=>`<tr>${w.cells.map(c=>`<th${c.cls}>${c.d.getDate()}<br><small>${DOW[c.d.getDay()]}</small></th>`).join("")}<th class="wk">주 합계</th></tr>
-    <tr>${w.cells.map(c=>`<td${c.in?"":' class="out"'}>${c.logs.join("<br>")}</td>`).join("")}<td class="wk"><b>${hrs(w.h)}H</b>${w.h>=15?(w.satIn?`<br><small>주휴 ${hrs(Math.min(w.h,40)/40*8)}H</small>`:`<br><small>주휴는 다음 달</small>`):""}</td></tr>`).join("")}
+    <tr>${w.cells.map(c=>`<td${c.in?"":' class="out"'}>${c.logs.join("<br>")}</td>`).join("")}<td class="wk"><b>${hrs(w.h)}H</b>${!row.fixed&&w.h>=15?(w.satIn?`<br><small>주휴 ${hrs(Math.min(w.h,40)/40*8)}H</small>`:`<br><small>주휴는 다음 달</small>`):""}</td></tr>`).join("")}
     <tr><td colspan="7" style="text-align:right">월 합계</td><td class="wk"><b>${hrs(row.hours)}H</b></td></tr>
     </tbody></table></div>
     ${row.hol?`<ul class="muted" style="font-size:.72rem;margin:6px 0 0;padding-left:16px;line-height:1.6">
@@ -1157,7 +1180,7 @@ function clMonth(mk){
 function clCompute(mk){
   const set=S(), cfg=clCfg(), c=clMonth(mk), sales=Number(set.sales[mk]||0);
   const R=computeMonth(mk,false,true);
-  const labor=set.staff.filter(p=>R.rows.find(r=>r.p.id===p.id)||(c.labor&&c.labor[p.id]!=null)).map(p=>{const r=R.rows.find(x=>x.p.id===p.id),auto=r?r.net:0,ov=c.labor&&c.labor[p.id];return {p,auto,amt:ov!=null?ov:auto,ov:ov!=null};});
+  const labor=set.staff.filter(p=>R.rows.find(r=>r.p.id===p.id)||(c.labor&&c.labor[p.id]!=null)).map(p=>{const r=R.rows.find(x=>x.p.id===p.id),auto=r?r.net:0,ov=monthlyMode(mk)?null:c.labor&&c.labor[p.id];return {p,auto,amt:ov!=null?ov:auto,ov:ov!=null};});
   const laborSum=labor.reduce((a,x)=>a+x.amt,0);
   const fee=Math.round(sales*cfg.feeRate/100), tax=Math.round(laborSum*cfg.taxRate/100);
   const sum=l=>l.reduce((a,x)=>a+(x.amt||0),0);
@@ -1182,7 +1205,7 @@ function closingHTML(K,mk,edit){
   // 오른쪽(지출) 줄: {g:묶음 이름, label, amt, note, cls}
   const R=[];
   R.push({label:"재료비",amt:amt("material.amt",K.material),note:pay("material.payer",K.c.material.payer),cls:"thick"});
-  K.labor.forEach(l=>R.push({g:"인건비",label:esc(l.p.name),amt:edit?`<input class="cl-in" data-cll="${l.p.id}" inputmode="numeric" value="${l.ov?"₩"+won(l.amt):""}" placeholder="₩${won(l.auto)}" aria-label="${esc(l.p.name)} 인건비">`:W(l.amt),note:l.ov&&edit?`<small>자동 ₩${won(l.auto)}</small>`:""}));
+  K.labor.forEach(l=>R.push({g:"인건비",label:esc(l.p.name),amt:edit&&!monthlyMode(mk)?`<input class="cl-in" data-cll="${l.p.id}" inputmode="numeric" value="${l.ov?"₩"+won(l.amt):""}" placeholder="₩${won(l.auto)}" aria-label="${esc(l.p.name)} 인건비">`:W(l.amt),note:l.ov&&edit?`<small>자동 ₩${won(l.auto)}</small>`:""}));
   R.push({g:"인건비",sub:true,label:"소계",note:W(K.laborSum)});
   R.push({label:"카드사 수수료",amt:W(K.fee),note:`${K.cfg.feeRate}%로 계산`,center:true,cls:"thick"});
   K.c.liquor.forEach((x,i)=>R.push({g:"주대",label:edit?nm("liquor."+i+".name",x.name):esc(x.name)+" 정산",amt:amt("liquor."+i+".amt",x.amt),note:del("liquor",i)}));
@@ -1204,7 +1227,7 @@ function closingHTML(K,mk,edit){
   const rent=(K.c.fixed.find(x=>x.name==="월세")||{}).amt||0;
   const sum=[["주대",K.liquorSum],["급여",K.laborSum],["재료비",K.material],["월세",rent],["3.3% 원천 징수",K.tax,true]];
   const others=K.partners.filter(p=>p.what.length);
-  return `<h2 class="cl-title">${esc(K.set.shop)} 월간 보고서(${pad(m)}월분)</h2>
+  return `${budgetNotice(computeMonth(mk,false,true))}<h2 class="cl-title">${esc(K.set.shop)} 월간 보고서(${pad(m)}월분)</h2>
   <table class="cl"><colgroup><col style="width:11%"><col style="width:11%"><col style="width:13%"><col style="width:3.5%"><col style="width:12%"><col style="width:12%"><col></colgroup>
    <thead><tr><th colspan="3">수입</th><th colspan="4">지출</th></tr><tr><th>항목</th><th>금액</th><th>비고</th><th colspan="2">항목</th><th>금액</th><th>비고</th></tr></thead>
    <tbody>${body}</tbody>
@@ -1236,7 +1259,7 @@ function renderClosing(){
   </div>`;
   if(K.unchecked) html+=`<div class="banner">근무 체크 안 된 지난 근무가 ${K.unchecked}건 있어요. 인건비는 확인된 근무만 넣었어요.</div>`;
   if(K.c.fresh) html+=`<div class="banner">이 달 결산은 아직 저장 전이에요. 항목은 ${clPrevKey(mk)?"지난 달("+clPrevKey(mk)+")":"기본"} 목록이고, 금액을 하나 넣으면 저장돼요.</div>`;
-  html+=`<div class="bar" style="margin:0 0 8px;font-size:.85rem"><span class="muted">노란 칸에 바로 입력 · 인건비는 근무 확인된 실지급액이 자동으로 들어가요(칸에 쓰면 그 값 사용)</span><span class="grow"></span><button class="btn small" data-cladd="liquor">+ 수입사</button><button class="btn small" data-cladd="fixed">+ 지출 항목</button><button class="btn small" data-cladd="other">+ 기타</button></div>`;
+  html+=`<div class="bar" style="margin:0 0 8px;font-size:.85rem"><span class="muted">노란 칸에 바로 입력 · 인건비는 근무 확인된 실지급액이 자동으로 들어가요${monthlyMode(mk)?" (새 급여 구조 적용: 수동 변경 불가)":"(칸에 쓰면 그 값 사용)"}</span><span class="grow"></span><button class="btn small" data-cladd="liquor">+ 수입사</button><button class="btn small" data-cladd="fixed">+ 지출 항목</button><button class="btn small" data-cladd="other">+ 기타</button></div>`;
   html+=`<article class="cl-doc" id="clDoc">${closingHTML(K,mk,true)}</article>
   <details class="card" style="margin-top:14px"><summary><b>분배 설정</b> <span class="muted">수수료 ${cfg.feeRate}% · 원천징수 ${cfg.taxRate}% · 동업자 ${cfg.partners.length}명</span></summary>
     <div class="allow-row" style="grid-template-columns:repeat(2,minmax(0,200px));margin-top:10px">
@@ -1338,6 +1361,19 @@ function renderSettings(){
   </div></div>`;
   main.innerHTML=html;
   const num=v=>Number(String(v).replace(/[^\d.]/g,""));
+  const card=document.createElement("div");card.className="card";
+  const cfg=set.laborLimit||{from:"2027-01",amount:"",includeEmployer:false};
+  card.innerHTML=`<h2>월 급여 구조 (2027년부터)</h2><div class="grid3">
+    <label class="field"><span>월 인건비 한도 (원)</span><input id="laborAmount" inputmode="numeric" value="${esc(cfg.amount)}" placeholder="비우면 기존 계산"></label>
+    <label class="field"><span>한도 적용 시작 달</span><input id="laborFrom" type="month" min="2027-01" value="${esc(cfg.from)}"></label>
+    <label class="field"><span>4대보험 사업주 부담금 한도 포함</span><select id="laborEmployer"><option value="no">넣지 않음</option><option value="yes" ${cfg.includeEmployer?"selected":""}>넣음 (현재 미반영)</option></select></label></div>
+    <p class="muted">사업주 부담금 계산은 기존 코드에 없어 미반영입니다. 근로자 공제와는 별개이며, 넣음을 선택해도 계산하지 않습니다. 한도는 공제 전 지급총액 기준입니다. 사장은 한 명만 지정해 주세요.</p>
+    ${list.filter(p=>p.role!=="owner").map(p=>{const h=p.payFrom||{},k=Object.keys(h).sort().at(-1)||"2027-01",v=h[k]||{mode:"hourly",amount:""};return `<div class="card" data-pay="${esc(p.id)}"><b>${esc(p.name)}</b><div class="grid3"><label class="field"><span>급여 방식</span><select data-pay-mode><option value="hourly">시급</option><option value="fixed" ${v.mode==="fixed"?"selected":""}>월 고정급</option></select></label><label class="field"><span>월 고정 금액 (원)</span><input data-pay-amount inputmode="numeric" value="${esc(v.amount)}"></label><label class="field"><span>급여 방식 적용 시작 달</span><input data-pay-from type="month" min="2027-01" value="${esc(k)}"></label></div><button class="btn small" data-pay-save>이 달부터 적용</button><p class="muted">${Object.entries(h).sort().map(([m,x])=>esc(m)+"부터 "+(x.mode==="fixed"?"월 고정급 "+won(x.amount)+"원":"시급")).join(" · ")||"기존 시급 적용"}</p></div>`;}).join("")}
+    <p class="muted">월 고정급은 근무시간·결근과 관계없이 기본 금액을 지급하며 주휴가 포함됩니다. 야간가산과 직접 입력 수당은 별도입니다. 주간 금액은 월 지급총액을 달력 날짜 수로 균등 배분한 참고 금액입니다.</p>`;
+  main.querySelector(".section").append(card);
+  const saveLimit=()=>{const from=card.querySelector("#laborFrom").value,raw=card.querySelector("#laborAmount").value;if(from<"2027-01"||!/^\d{4}-\d{2}$/.test(from)){toast("2027년 1월 이후 적용 달을 골라 주세요");return;}set.laborLimit={from,amount:raw.trim()===""?"":Math.round(num(raw)),includeEmployer:card.querySelector("#laborEmployer").value==="yes"};saveSettings();};
+  ["laborAmount","laborFrom","laborEmployer"].forEach(id=>card.querySelector("#"+id).onchange=saveLimit);
+  card.querySelectorAll("[data-pay-save]").forEach(b=>b.onclick=()=>{const box=b.closest("[data-pay]"),from=box.querySelector("[data-pay-from]").value;if(from<"2027-01"||!/^\d{4}-\d{2}$/.test(from)){toast("2027년 1월 이후 적용 달을 골라 주세요");return;}const p=staffById(box.dataset.pay);p.payFrom={...(p.payFrom||{}),[from]:{mode:box.querySelector("[data-pay-mode]").value,amount:Math.round(num(box.querySelector("[data-pay-amount]").value))}};saveSettings();render();});
   main.querySelectorAll(".staffrow[data-id] [data-f]").forEach(el=>{
     el.addEventListener("change",()=>{
       const p=set.staff.find(x=>x.id===el.closest("[data-id]").dataset.id), f=el.dataset.f;
