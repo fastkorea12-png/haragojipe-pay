@@ -216,6 +216,10 @@ table.pg td.sum{white-space:nowrap}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--fg);color:var(--bg);padding:8px 16px;border-radius:0;font-size:.85rem;z-index:10}
 .empty{padding:28px;text-align:center;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:0}
 .saving{font-size:.75rem;color:var(--muted)}
+#clUndo:disabled{opacity:.45;cursor:default}
+.toast.act{display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 32px);padding:6px 6px 6px 16px}
+.toast.act[hidden]{display:none}
+.toast.act button{flex:none;min-height:40px;padding:0 14px;border:1px solid var(--bg);background:transparent;color:var(--bg);font:inherit;font-weight:600;cursor:pointer}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* 공문 서식 및 공지용 흰 종이 */
@@ -610,7 +614,9 @@ function render(){
 main.addEventListener("focusout",()=>setTimeout(()=>{ if(renderQueued) render(); },0));
 document.querySelectorAll("nav.tabs button").forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;try{localStorage.setItem("hgp.tab",state.tab)}catch(e){};render();});
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.hidden=false;clearTimeout(t._h);t._h=setTimeout(()=>t.hidden=true,2200)}
+function toast(msg,act){const t=document.getElementById("toast");t.textContent=msg;t.className=act?"toast act":"toast";t._act=!!act;
+  if(act){const b=document.createElement("button");b.textContent=act.label;b.onclick=()=>{t.hidden=true;act.run();};t.append(b);}
+  t.hidden=false;clearTimeout(t._h);t._h=setTimeout(()=>t.hidden=true,act?7000:2200)}
 function noStaff(){ return '<div class="empty">아직 직원이 없어요. <button class="btn primary" data-go="settings">직원·설정</button>에서 먼저 추가해 주세요.</div>'; }
 main.addEventListener("click",e=>{const g=e.target.closest("[data-go]"); if(g){state.tab=g.dataset.go;render();}});
 
@@ -1462,7 +1468,25 @@ function clCompute(mk){
     ...(calc?{calc,foodCost:material+sum([...c.fixed,...c.other].filter(x=>String(x.name).trim()==="코스트코"))}:{})};
 }
 function clPaid(x,calc){const amt=x.amt||0;return calc&&x.paid!=null?Math.max(0,Math.min(amt,Number(x.paid)||0)):amt;}
-function clSave(mk,c){const set=state.settings; const x={...c}; delete x.fresh; set.closing={...(set.closing||{}),[mk]:x}; saveSettings();}
+/* 되돌리기: 결산 탭에서 고친 자리(그 달 결산, 그 달 매출, 분배 설정)의 수정 전·후 값. 메모리에만 두고 잠그거나 다른 기기의 변경을 불러오면 비운다 */
+const clUndo=[];
+function clKey(v){return JSON.stringify(v,(k,x)=>x&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a<b?-1:1)):x);}
+function clSlot(slot,mk){const s=state.settings;return slot==="closingCfg"?s.closingCfg:(s[slot]||{})[mk];}
+function clPut(slot,mk,v){const s=state.settings;
+  if(slot==="closingCfg"){if(v===undefined)delete s.closingCfg;else s.closingCfg=v;}
+  else{const o={...(s[slot]||{})};if(v===undefined)delete o[mk];else o[mk]=v;s[slot]=o;}
+  saveSettings();}
+function clHideAct(){const t=document.getElementById("toast");if(t._act)t.hidden=true;}
+function clClearUndo(){clUndo.length=0;clHideAct();}
+function clEdit(slot,mk,v,text){const before=structuredClone(clSlot(slot,mk));clPut(slot,mk,v);
+  if(clKey(before)!==clKey(v)){clHideAct();clUndo.push({slot,mk,text,before,after:structuredClone(v)});}}
+// 가장 최근 수정 하나를 되돌린다. 그 자리가 그 뒤 다른 탭에서 바뀌었으면 건드리지 않는다
+function clUndoLast(){const u=clUndo.pop();clHideAct();if(!u||!state.settings)return null;
+  u.ok=clKey(clSlot(u.slot,u.mk))===clKey(u.after);if(u.ok)clPut(u.slot,u.mk,structuredClone(u.before));return u;}
+function clUndoRun(){const u=clUndoLast();if(u&&u.ok&&u.slot!=="closingCfg")state.month=u.mk;render();
+  const what=u&&(u.slot==="closingCfg"?"":`${+u.mk.slice(0,4)}년 ${+u.mk.slice(5)}월 `)+u.text;
+  toast(!u?"되돌릴 것이 없어요":u.ok?`되돌렸어요: ${what}`:`그 뒤에 값이 바뀌어 되돌리지 못했어요: ${what}`);}
+function clSave(mk,c,text="수정"){const x={...c}; delete x.fresh; clEdit("closing",mk,x,text);}
 function clPct(x,sales){return sales?(x/sales*100).toFixed(2)+"%":"–";}
 function closingHTML(K,mk,edit){
   const [,m]=mk.split("-").map(Number), W=v=>v?"₩"+won(v):"";
@@ -1527,6 +1551,7 @@ function renderClosing(){
   let html=`<div class="bar">
     <button class="btn" id="prevM" aria-label="이전 달">이전</button><div class="period">${y}년 ${m}월</div><button class="btn" id="nextM" aria-label="다음 달">다음</button>
     <span class="grow"></span>
+    <button class="btn" id="clUndo" ${clUndo.length?`title="되돌릴 수정: ${esc(clUndo.at(-1).text)}"`:"disabled"}>되돌리기</button>
     <button class="btn" id="clFill" ${clPrevKey(mk)?"":"disabled"}>지난 달 금액으로 빈칸 채우기</button>
     <button class="btn" id="clCopy">카톡용 글로 복사</button>
     <button class="btn primary" id="clImg">이미지 저장</button>
@@ -1546,27 +1571,30 @@ function renderClosing(){
   main.innerHTML=html;
   const go=n=>{const d=new Date(y,m-1+n,1);state.month=monthKey(d);render();};
   main.querySelector("#prevM").onclick=()=>go(-1); main.querySelector("#nextM").onclick=()=>go(1);
+  // 칸에 쓰던 중에 누르면 그 입력을 먼저 저장하고 바로 되돌린다(누르는 사이 화면이 다시 그려져 클릭이 사라지지 않게 포커스를 붙잡아 둔다)
+  const ub=main.querySelector("#clUndo"); ub.onmousedown=e=>e.preventDefault(); ub.onclick=()=>{const ae=document.activeElement;if(ae&&ae!==ub&&main.contains(ae))ae.blur();clUndoRun();};
   const cur=()=>structuredClone(clMonth(mk));
+  const gone=(name,what)=>toast(name?`${name} ${what} 지웠어요`:`${what} 지웠어요`,{label:"되돌리기",run:clUndoRun});
   const setPath=(o,path,v)=>{const ks=path.split(".");let t=o;ks.slice(0,-1).forEach(k=>t=t[k]);if(v===undefined)delete t[ks.at(-1)];else t[ks.at(-1)]=v;};
   const num=v=>Number(String(v).replace(/[^\d]/g,""))||0;
   const onEnter=el=>el.addEventListener("keydown",e=>{if(e.key==="Enter") el.blur();});
-  main.querySelectorAll("[data-cl]").forEach(el=>{onEnter(el);el.addEventListener("change",()=>{const c=cur();setPath(c,el.dataset.cl,num(el.value));clSave(mk,c);render();});});
-  main.querySelectorAll("[data-cln]").forEach(el=>{onEnter(el);el.addEventListener("change",()=>{const c=cur();setPath(c,el.dataset.cln,el.value.trim());clSave(mk,c);render();});});
-  main.querySelectorAll("[data-clp]").forEach(el=>el.addEventListener("change",()=>{const c=cur();setPath(c,el.dataset.clp,el.value);if(calc&&el.value==="")setPath(c,el.dataset.clp.replace(/payer$/,"paid"),undefined);clSave(mk,c);render();}));
-  main.querySelectorAll("[data-clpaid]").forEach(el=>{onEnter(el);el.addEventListener("change",()=>{const c=cur();setPath(c,el.dataset.clpaid,/\d/.test(el.value)?num(el.value):undefined);clSave(mk,c);render();});});
-  main.querySelectorAll("[data-cll]").forEach(el=>{onEnter(el);el.addEventListener("change",()=>{const c=cur();c.labor={...(c.labor||{})};if(el.value.trim()==="")delete c.labor[el.dataset.cll];else c.labor[el.dataset.cll]=num(el.value);clSave(mk,c);render();});});
-  main.querySelectorAll("[data-cladd]").forEach(b=>b.onclick=()=>{const c=cur();c[b.dataset.cladd].push({name:"",amt:0,payer:""});clSave(mk,c);render();});
-  main.querySelectorAll("[data-cldel]").forEach(b=>b.onclick=()=>{const [g,i]=b.dataset.cldel.split(".");const c=cur();c[g].splice(+i,1);clSave(mk,c);render();});
+  main.querySelectorAll("[data-cl]").forEach(el=>{onEnter(el);el.addEventListener("change",()=>{const c=cur();setPath(c,el.dataset.cl,num(el.value));clSave(mk,c,"금액 수정");render();});});
+  main.querySelectorAll("[data-cln]").forEach(el=>{onEnter(el);el.addEventListener("change",()=>{const c=cur();setPath(c,el.dataset.cln,el.value.trim());clSave(mk,c,el.dataset.cln.endsWith(".note")?"비고 수정":"이름 수정");render();});});
+  main.querySelectorAll("[data-clp]").forEach(el=>el.addEventListener("change",()=>{const c=cur();setPath(c,el.dataset.clp,el.value);if(calc&&el.value==="")setPath(c,el.dataset.clp.replace(/payer$/,"paid"),undefined);clSave(mk,c,"낸 사람 변경");render();}));
+  main.querySelectorAll("[data-clpaid]").forEach(el=>{onEnter(el);el.addEventListener("change",()=>{const c=cur();setPath(c,el.dataset.clpaid,/\d/.test(el.value)?num(el.value):undefined);clSave(mk,c,"낸 금액 수정");render();});});
+  main.querySelectorAll("[data-cll]").forEach(el=>{onEnter(el);el.addEventListener("change",()=>{const c=cur();c.labor={...(c.labor||{})};if(el.value.trim()==="")delete c.labor[el.dataset.cll];else c.labor[el.dataset.cll]=num(el.value);clSave(mk,c,"인건비 수정");render();});});
+  main.querySelectorAll("[data-cladd]").forEach(b=>b.onclick=()=>{const c=cur();c[b.dataset.cladd].push({name:"",amt:0,payer:""});clSave(mk,c,"항목 추가");render();});
+  main.querySelectorAll("[data-cldel]").forEach(b=>b.onclick=()=>{const [g,i]=b.dataset.cldel.split(".");const c=cur(),[x]=c[g].splice(+i,1);clSave(mk,c,`${x.name} 항목 삭제`.trim());render();gone(x.name,"항목을");});
   const si=main.querySelector("#clSales"); onEnter(si);
-  si.addEventListener("change",()=>{state.settings.sales={...set.sales,[mk]:num(si.value)};saveSettings();render();});
+  si.addEventListener("change",()=>{clEdit("sales",mk,num(si.value),"매출 수정");render();});
   main.querySelector("#clFill").onclick=()=>{const pk=clPrevKey(mk); if(!pk) return; const pv=set.closing[pk], c=cur();
     const fill=(l,pl)=>l.forEach(x=>{if(!x.amt){const o=(pl||[]).find(p=>p.name===x.name); if(o&&o.amt) x.amt=o.amt;}});
-    fill(c.fixed,pv.fixed); fill(c.liquor,pv.liquor); fill(c.other,pv.other); clSave(mk,c); render(); toast(pk+" 금액으로 빈칸을 채웠어요. 달마다 바뀌는 금액은 고쳐 주세요");};
-  const saveCfg=f=>{const c={...clCfg(),partners:clCfg().partners.map(p=>({...p}))};f(c);state.settings.closingCfg=c;saveSettings();render();};
+    fill(c.fixed,pv.fixed); fill(c.liquor,pv.liquor); fill(c.other,pv.other); clSave(mk,c,"빈칸 채우기"); render(); toast(pk+" 금액으로 빈칸을 채웠어요. 달마다 바뀌는 금액은 고쳐 주세요");};
+  const saveCfg=(f,text="분배 설정 변경")=>{const c={...clCfg(),partners:clCfg().partners.map(p=>({...p}))};f(c);clEdit("closingCfg",null,c,text);render();};
   const fe=main.querySelector("#cfFee"), tx=main.querySelector("#cfTax"); [fe,tx].filter(Boolean).forEach(onEnter);
-  fe.addEventListener("change",()=>{const v=Number(fe.value)||0;if(!calc)return saveCfg(c=>c.feeRate=v);const c=cur();c.calc={...c.calc,feeRate:v};clSave(mk,c);render();}); tx?.addEventListener("change",()=>saveCfg(c=>c.taxRate=Number(tx.value)||0));
+  fe.addEventListener("change",()=>{const v=Number(fe.value)||0;if(!calc)return saveCfg(c=>c.feeRate=v);const c=cur();c.calc={...c.calc,feeRate:v};clSave(mk,c,"이 달 수수료 변경");render();}); tx?.addEventListener("change",()=>saveCfg(c=>c.taxRate=Number(tx.value)||0));
   main.querySelector("#ptAdd").onclick=()=>saveCfg(c=>c.partners.push({name:"",pct:0}));
-  main.querySelectorAll("[data-ptdel]").forEach(b=>b.onclick=()=>saveCfg(c=>c.partners.splice(+b.dataset.ptdel,1)));
+  main.querySelectorAll("[data-ptdel]").forEach(b=>b.onclick=()=>{const {name}=cfg.partners[+b.dataset.ptdel];saveCfg(c=>c.partners.splice(+b.dataset.ptdel,1),`${name} 동업자 삭제`.trim());gone(name,"동업자를");});
   main.querySelectorAll("[data-pt]").forEach(el=>{onEnter(el);el.addEventListener("change",()=>saveCfg(c=>{const p=c.partners[+el.dataset.pt];p[el.dataset.f]=el.dataset.f==="pct"?Number(el.value)||0:el.value.trim();}));});
   main.querySelector("#clCopy").onclick=()=>{
     const L=[`[${set.shop} 월간 보고서 ${m}월분]`,`매출 ${won(K.sales)}원`,"",`재료비 ${won(K.material)}원`,`${calc?"급여 (세전)":"인건비"} ${won(K.laborSum)}원 (${K.labor.map(l=>l.p.name+" "+won(l.amt)).join(", ")})`,`카드사 수수료 ${won(K.fee)}원${calc?` (${calc.feeRate}%)`:""}`,`주대 ${won(K.liquorSum)}원`];
@@ -1687,7 +1715,7 @@ const API="https://haragogipe-staff-ai.haragogipe-staff-ai-worker.workers.dev", 
 let session=null, generation=0, reading=false;
 try{session=JSON.parse(localStorage.getItem(AUTH));}catch{}
 const loginBox=document.getElementById("login");
-function lock(){generation++;session=null;try{localStorage.removeItem(AUTH);}catch{};Object.values(saveTimers).forEach(clearTimeout);saveTimers={};Object.keys(dirty).forEach(k=>delete dirty[k]);Object.keys(failedWrites).forEach(k=>delete failedWrites[k]);state.settings=null;state.weeks={};state.loaded={settings:false,weeks:false};cache={};render();loginBox.hidden=false;document.getElementById("password").value="";}
+function lock(){generation++;session=null;try{localStorage.removeItem(AUTH);}catch{};Object.values(saveTimers).forEach(clearTimeout);saveTimers={};Object.keys(dirty).forEach(k=>delete dirty[k]);Object.keys(failedWrites).forEach(k=>delete failedWrites[k]);clClearUndo();state.settings=null;state.weeks={};state.loaded={settings:false,weeks:false};cache={};render();loginBox.hidden=false;document.getElementById("password").value="";}
 document.getElementById("lock").onclick=lock;
 function showError(){document.getElementById("banner").innerHTML='<div class="banner" role="alert">서버에 연결하지 못했어요. <button id="retry">다시 시도</button></div>';document.getElementById("retry").onclick=async()=>{for(const [p,get] of Object.entries(failedWrites))queueWrite(p,get);await refresh();};}
 async function request(path,options={}){if(!session||Date.parse(session.expiresAt)<=Date.now()){lock();throw Error('로그인 필요');}const g=generation;const r=await fetch(API+path,{...options,headers:{'content-type':'application/json',Authorization:'Bearer '+session.token}});if(g!==generation)throw Error('잠김');if(r.status===401||r.status===403){lock();if(r.status===403)document.getElementById('loginError').textContent='사장 비밀번호로 다시 로그인해 주세요.';throw Error('로그인 필요');}const data=await r.json();if(!r.ok&&r.status!==409)throw Error('서버 오류');return {r,data};}
@@ -1700,8 +1728,10 @@ state.db=db;
 document.getElementById('loginForm').onsubmit=async e=>{e.preventDefault();const input=document.getElementById('password');const password=input.value;input.value='';try{const r=await fetch(API+'/api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password})});const d=await r.json();if(!r.ok){document.getElementById('loginError').textContent=r.status===429?`${d.retryAfterMinutes}분 뒤 다시 시도해 주세요.`:(d.error||'로그인하지 못했어요.');return;}if(d.role!=='owner'){document.getElementById('loginError').textContent='사장 비밀번호가 아니에요.';return;}session={token:d.token,expiresAt:d.expiresAt};generation++;try{localStorage.setItem(AUTH,JSON.stringify(session));}catch{}loginBox.hidden=true;document.getElementById('loginError').textContent='';await refresh();}catch{document.getElementById('loginError').textContent='서버에 연결하지 못했어요. 다시 시도해 주세요.';}};
   db.doc("app/settings").onSnapshot(snap=>{
     if(dirty["app/settings"] && state.settings){ state.loaded.settings=true; return; }
+    const before=clKey(state.settings);
     state.settings = snap.exists ? {...DEFAULT_SETTINGS, ...snap.data()} : null;
     if(state.settings){ state.settings.rates={...DEFAULT_SETTINGS.rates,...(state.settings.rates||{})}; state.settings.sales=state.settings.sales||{}; state.settings.staff=state.settings.staff||[]; }
+    if(clKey(state.settings)!==before) clClearUndo(); // 다른 기기에서 바뀐 내용을 덮어쓰지 않게 한다
     state.loaded.settings=true; render();
   }, e=>{ console.error(e); toast("설정을 불러오지 못했어요"); });
   db.collection("weeks").onSnapshot(qs=>{
