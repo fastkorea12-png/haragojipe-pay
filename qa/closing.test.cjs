@@ -1,0 +1,67 @@
+// Local only: no network, production data, or dependencies. 이름과 금액은 모두 가상이다.
+// closing[월].calc가 없는 달은 수정 전 커밋과 글자까지 같고, 있는 달만 세전 기준으로 계산되는지 확인한다.
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),cp=require('node:child_process');
+const BASE='3b4421e';
+function app(html){
+  const source=html.split('<script>')[1].split('/* ---------- 시작 ---------- */')[0];
+  const context=vm.createContext({document:{querySelectorAll:()=>[],getElementById:()=>({addEventListener(){}})},localStorage:{getItem:()=>null},console,setTimeout:()=>0,clearTimeout(){},structuredClone});
+  vm.runInContext(source+'globalThis.qa={state,computeMonth,clCompute,clMonth,clSave,closingHTML};})();',context);
+  return context.qa;
+}
+const current=app(fs.readFileSync('index.html','utf8')),original=app(cp.execFileSync('git',['show',BASE+':index.html'],{encoding:'utf8'}));
+const clean=x=>JSON.parse(JSON.stringify(x));
+const month=()=>({material:{amt:300000,payer:'1'},liquor:[{name:'가상 수입사',amt:400000,payer:''}],
+  fixed:[{name:'월세',amt:500000,payer:''},{name:'코스트코',amt:100000,payer:'0'},{name:'차량',amt:70000,payer:'0'}],
+  other:[{name:'부가세',amt:1000000,payer:''},{name:'가상 <비품>',amt:20000,payer:'1'}],menuSales:4000000,liquorSales:6000000,labor:{m:12345}});
+const settings=()=>({shop:'예시 상점',minWage:10000,payDay:10,night:false,holiday:false,breakDeduct:false,rates:{pension:4,health:3,care:10,employ:1},
+  sales:{'2026-10':7000000,'2026-11':8000000,'2026-12':10000000,'2027-01':9000000},
+  staff:[{id:'o',name:'가상 사장',role:'owner',wage:10000,deduct:'none'},{id:'m',name:'가상 매니저',role:'staff',wage:10000,deduct:'3.3'},{id:'h',name:'가상 직원',role:'staff',wage:10000,deduct:'4'},{id:'z',name:'가상 무근무',role:'staff',wage:10000,deduct:'3.3'}],
+  closingCfg:{feeRate:2,taxRate:3.3,partners:[{name:'가상 동업자A',pct:50},{name:'가상 동업자B',pct:40}]},
+  closing:{'2026-10':month(),'2026-12':month()}});
+function shift(a,date,who,extra={}){const d=new Date(date+'T12:00:00'),s=new Date(d);s.setDate(d.getDate()-d.getDay());const key=s.toISOString().slice(0,10);
+  const w=a.state.weeks[key]||={start:key,days:Array.from({length:7},()=>({shifts:[],note:''}))};w.days[d.getDay()].shifts.push({who,t:'18-22',chk:'done',...extra});}
+for(const a of [current,original]){a.state.settings=settings();a.state.weeks={};
+  for(const mk of ['2026-10','2026-11','2026-12','2027-01']){for(const who of ['o','m','h'])for(const d of ['05','06','07'])shift(a,mk+'-'+d,who);
+    shift(a,mk+'-08','m',{chk:'changed',at:'18-19:30'});shift(a,mk+'-09','m',{chk:'absent'});shift(a,mk+'-10','m',{chk:''});}}
+
+// (a) 선택 항목이 없는 달: 저장된 달, 저장 전인 달, 첫 달 이전, 2027 새 급여 구조, 동업자 없음
+function same(label){for(const mk of ['2026-09','2026-10','2026-11','2026-12','2027-01']){
+  const K=current.clCompute(mk),O=original.clCompute(mk);
+  assert.equal(JSON.stringify(K),JSON.stringify(O),label+mk);
+  for(const edit of [true,false])assert.equal(current.closingHTML(K,mk,edit),original.closingHTML(O,mk,edit),label+mk+edit);}}
+same('기본 ');
+for(const a of [current,original])a.state.settings.closingCfg=undefined;same('설정 없음 ');
+for(const a of [current,original]){a.state.settings=settings();a.state.settings.laborLimit={from:'2027-01',amount:2000000};a.state.settings.staff[1].payFrom={'2027-01':{mode:'fixed',amount:900000}};}same('새 급여 구조 ');
+for(const a of [current,original])a.state.settings=settings();
+console.log('PASS (a) calc 없는 달: clCompute와 closingHTML(입력·저장본)이 수정 전과 글자까지 같음');
+
+// (b) 12월만 켬
+// set은 설정 전체라 12월 값까지 들어 있으므로 빼고 비교
+const noSet=mk=>{const {set,...k}=current.clCompute(mk);return JSON.stringify(k);};
+const oct=noSet('2026-10'),cfg=JSON.stringify(current.state.settings.closingCfg);
+const dec=month();dec.calc={feeRate:1.5};dec.other[0].note='적립 10%';dec.other[1].note='가상 <메모>';
+current.state.settings.closing['2026-12']=dec;
+const K=current.clCompute('2026-12'),rows=current.computeMonth('2026-12',false,true).rows;
+assert.deepEqual(clean(K.labor.map(l=>[l.p.id,l.amt,l.hours])),[['o',120000,12],['m',135000,13.5],['h',120000,12]]);
+assert.equal(K.laborSum,375000);assert.equal(K.fee,150000);
+assert.equal(K.tax,rows.reduce((a,r)=>a+r.ded.total,0));assert.ok(K.tax>0);
+assert.equal(K.expense,300000+375000+150000+400000+670000+1020000);assert.equal(K.net,10000000-K.expense);assert.equal(K.foodCost,400000);
+assert.equal(K.partners[0].share,Math.round(K.net*.5));assert.equal(K.partners[0].paid,170000);assert.equal(K.partners[1].share,Math.round(K.net*.4));assert.equal(K.reserve,Math.round(K.net*.1));
+const img=current.closingHTML(K,'2026-12',false),input=current.closingHTML(K,'2026-12',true),won=n=>'₩'+n.toLocaleString('ko-KR');
+for(const t of ['>13.5시간</td>','>1.5%</td>',`(${won(K.tax)})`,'인건비에 포함','코스트코 포함','부가세 적립 포함','급여 (세전)','원천징수 (급여에 포함)','>잔액</td>','>적립 10%</td>','가상 &lt;메모&gt;',won(K.net),won(400000)+'</td><td class="c">10.00%'])assert.ok(img.includes(t),t);
+for(const t of ['순수익','3.3% 원천','로 계산','<input','<select','<button'])assert.ok(!img.includes(t),t);
+assert.ok(img.includes('>재료비</td><td class="r">₩300,000'));assert.ok(img.includes('>코스트코</td><td class="r">₩100,000'));
+assert.ok(input.includes('data-cln="other.0.note" value="적립 10%"'));assert.ok(input.includes('data-clp="other.0.payer"'));assert.ok(input.includes('data-cldel="other.0"'));assert.ok(!input.includes('data-cll='));
+assert.equal(noSet('2026-10'),oct);assert.equal(JSON.stringify(current.state.settings.closingCfg),cfg);
+console.log('PASS (b) calc 있는 달: 세전 인건비, 1.5% 수수료, 원천징수 합계 제외, 코스트코 합산, 비고와 이름, 분배 비율 유지');
+
+// (c) 저장 왕복, 다음 달로 옮기지 않음
+current.clSave('2026-12',structuredClone(current.clMonth('2026-12')));
+current.state.settings=clean(current.state.settings);
+assert.deepEqual(clean(current.clMonth('2026-12')),clean(dec));assert.equal(JSON.stringify(current.clCompute('2026-12')),JSON.stringify(K));
+const jan=current.clMonth('2027-01');assert.equal(jan.fresh,true);assert.ok(!('calc' in jan));assert.ok(jan.other.length===2&&jan.other.every(x=>!('note' in x)));
+assert.ok(!('calc' in current.clCompute('2027-01')));
+// 되돌리기: calc만 지우면 수정 전 계산으로 돌아간다(note가 남아도 영향 없음)
+delete current.state.settings.closing['2026-12'].calc;
+for(const edit of [true,false])assert.equal(current.closingHTML(current.clCompute('2026-12'),'2026-12',edit),original.closingHTML(original.clCompute('2026-12'),'2026-12',edit));
+console.log('PASS (c) 저장 후 유지, 다음 달로 옮기지 않음, calc를 지우면 기존 계산으로 복귀');
